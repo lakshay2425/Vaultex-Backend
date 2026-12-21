@@ -1,11 +1,8 @@
 export const checkUserExistsService = async (input, dependencies) => {
     const { userId } = input;
-    const { dbOperation, userModel } = dependencies;
+    const { userRepository } = dependencies;
 
-    const user = await dbOperation(
-        () => userModel.findOne({ _id: userId }).lean(),
-        "Failed to find user from database"
-    );
+    const user = await userRepository.findById(userId);
 
     return {
         success: true,
@@ -16,7 +13,7 @@ export const checkUserExistsService = async (input, dependencies) => {
 
 export const createUserProfileService = async (input, dependencies) => {
     const { userId, name } = input;
-    const { dbOperation, userModel } = dependencies;
+    const { userRepository } = dependencies;
 
     if (!name) {
         return {
@@ -26,10 +23,7 @@ export const createUserProfileService = async (input, dependencies) => {
         };
     }
 
-    const existingUser = await dbOperation(
-        () => userModel.findOne({ _id: userId }).lean(),
-        "Failed to find user from database"
-    );
+    const existingUser = await userRepository.findById(userId);
 
     if (existingUser) {
         return {
@@ -46,10 +40,7 @@ export const createUserProfileService = async (input, dependencies) => {
         plan: "free"
     };
 
-    const newUser = await dbOperation(
-        () => userModel.create(userPayload),
-        "Failed to create user profile"
-    );
+    const newUser = await userRepository.create(userPayload);
 
     return {
         success: true,

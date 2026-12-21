@@ -1,15 +1,7 @@
 export const getUserTransactionsService = async (input, dependencies) => {
     const { userId, type, category } = input;
-    const { dbOperation, transactionModel } = dependencies;
-    const matchQuery = { deletedAt: null, userId };
-
-    if (type) matchQuery.type = type;
-    if (category) matchQuery.category = category;
-
-    const allTransactions = await dbOperation(
-        () => transactionModel.find(matchQuery).sort({ date: -1 }).lean(),
-        "Failed to fetch transactions"
-    );
+    const { transactionRepository } = dependencies;
+    const allTransactions = await transactionRepository.findForUser({ userId, type, category });
 
     return {
         success: true,
@@ -20,7 +12,7 @@ export const getUserTransactionsService = async (input, dependencies) => {
 
 export const createTransactionService = async (input, dependencies) => {
     const { userId, amount, type, date, category, description, idempotencyKey } = input;
-    const { transactionModel, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
+    const { transactionRepository, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
 
     await ensureBalanceCache(userId);
 
@@ -47,10 +39,10 @@ export const createTransactionService = async (input, dependencies) => {
                 transactionDoc.description = description;
             }
 
-            transaction = await transactionModel.create(transactionDoc);
+            transaction = await transactionRepository.create(transactionDoc);
         } catch (error) {
             if (error?.code === 11000) {
-                const existing = await transactionModel.findOne({ idempotencyKey }).lean();
+                const existing = await transactionRepository.findByIdempotencyKey(idempotencyKey);
                 if (existing) {
                     const err = new Error("Idempotency key already processed");
                     err.isIdempotencyReplay = true;
@@ -89,7 +81,7 @@ export const createTransactionService = async (input, dependencies) => {
 
 export const updateTransactionService = async (input, dependencies) => {
     const { userId, transaction, payload } = input;
-    const { dbOperation, transactionModel, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
+    const { transactionRepository, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
 
     await ensureBalanceCache(userId);
 
@@ -115,13 +107,7 @@ export const updateTransactionService = async (input, dependencies) => {
     }
 
     let updatedTransaction;
-    updatedTransaction = await dbOperation(() => {
-        return transactionModel.findOneAndUpdate(
-            { _id: transactionId, userId },
-            { $set: updateData },
-            { returnDocument: 'after' }
-        );
-    }, "Failed to update the transaction record");
+    updatedTransaction = await transactionRepository.updateForUser({ transactionId, userId, updateData });
     if (isAmountUpdated) {
         const amountDifference = payload.amount - amount;
         await updateCacheBalance(userId, amountDifference, type);
@@ -136,23 +122,17 @@ export const updateTransactionService = async (input, dependencies) => {
 
 export const deleteLabTransactionsService = async (input, dependencies) => {
     const { userId, labCategories } = input;
-    const { dbOperation, transactionModel, balanceCache, ensureBalanceCache } = dependencies;
+    const { transactionRepository, balanceCache, ensureBalanceCache } = dependencies;
 
     await ensureBalanceCache(userId);
 
     let deletedCount = 0;
 
-    const result = await dbOperation(
-        () => transactionModel.updateMany(
-            {
-                userId,
-                deletedAt: null,
-                category: { $in: labCategories },
-            },
-            { $set: { deletedAt: new Date() } }
-        ),
-        "Failed to delete lab transactions"
-    );
+    const result = await transactionRepository.softDeleteLabTransactions({
+        userId,
+        labCategories,
+        deletedAt: new Date()
+    });
 
     deletedCount = result.modifiedCount;
 
@@ -178,7 +158,7 @@ export const deleteLabTransactionsService = async (input, dependencies) => {
 
 export const deleteTransactionService = async (input, dependencies) => {
     const { transaction } = input;
-    const { dbOperation, transactionModel, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
+    const { transactionRepository, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
 
     if (transaction.deletedAt !== null) {
         return {
@@ -191,14 +171,11 @@ export const deleteTransactionService = async (input, dependencies) => {
     const userId = transaction.userId;
     await ensureBalanceCache(userId);
 
-    await dbOperation(
-        () => transactionModel.findOneAndUpdate(
-            { _id: transaction._id, userId },
-            { $set: { deletedAt: new Date() } },
-            { returnDocument: 'after' }
-        ),
-        "Failed to delete the transaction record"
-    );
+    await transactionRepository.softDeleteForUser({
+        transactionId: transaction._id,
+        userId,
+        deletedAt: new Date()
+    });
     await updateCacheBalance(userId, -transaction.amount, transaction.type);
 
     return {

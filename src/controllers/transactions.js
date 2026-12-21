@@ -1,9 +1,7 @@
-import { transactionModel } from '../schema/transaction.js';
-import { dbOperation } from '../utilis/advanceFunctions.js';
+import { transactionRepository } from '../repositories/transaction.js';
 import { transactionSchema, updateTransactionSchema, idempotencyHeaderSchema, getTransactionsQuerySchema } from '../validationSchemas/transaction.js';
 import { returnResponse } from '../utilis/returnResponse.js';
 import createHttpError from 'http-errors';
-import mongoose from 'mongoose';
 import { LAB_CATEGORIES } from '../constants/labCategories.js';
 import { createTransactionService, deleteLabTransactionsService, deleteTransactionService, getUserTransactionsService, updateTransactionService } from '../services/transaction.js';
 import { ensureBalanceCache as ensureBalanceCacheFn, updateCacheBalance as updateCacheBalanceFn } from '../utilis/balanceCache.js';
@@ -11,10 +9,10 @@ import { ensureBalanceCache as ensureBalanceCacheFn, updateCacheBalance as updat
 export const balanceCache = {} // Structure: { userId: { balance: Number, status: "processing" | "idle", processingIdempotencyKey: string | null, lastUpdatedAt: Number } }
 
 const ensureBalanceCache = (userId) =>
-    ensureBalanceCacheFn(userId, balanceCache, transactionModel, mongoose);
+    ensureBalanceCacheFn(userId, balanceCache, transactionRepository);
 
 const updateCacheBalance = (userId, amount, type) =>
-    updateCacheBalanceFn(userId, amount, type, balanceCache, transactionModel, mongoose);
+    updateCacheBalanceFn(userId, amount, type, balanceCache, transactionRepository);
 
 export const getUserTransactions = async (req, res, next) => {
     try {
@@ -30,7 +28,7 @@ export const getUserTransactions = async (req, res, next) => {
                 type: validatedQuery.data.type?.toLowerCase(),
                 category: validatedQuery.data.category
             },
-            { dbOperation, transactionModel }
+            { transactionRepository }
         );
 
         if (!transactionInfo.success) {
@@ -51,10 +49,7 @@ export const createTransaction = async (req, res, next) => {
         }
         const idempotencyKey = idempotencyValidation.data.idempotencyKey;
 
-        const existingTransaction = await dbOperation(
-            () => transactionModel.findOne({ idempotencyKey }).lean(),
-            "Failed to check idempotency key"
-        );
+        const existingTransaction = await transactionRepository.findByIdempotencyKey(idempotencyKey);
 
         if (existingTransaction) {
             return returnResponse(
@@ -84,8 +79,7 @@ export const createTransaction = async (req, res, next) => {
                 ...validatedData.data
             },
             {
-                dbOperation,
-                transactionModel,
+                transactionRepository,
                 balanceCache,
                 ensureBalanceCache,
                 updateCacheBalance
@@ -119,8 +113,7 @@ export const deleteLabTransactions = async (req, res, next) => {
         const transactionInfo = await deleteLabTransactionsService(
             { userId, labCategories: LAB_CATEGORIES },
             {
-                dbOperation,
-                transactionModel,
+                transactionRepository,
                 balanceCache,
                 ensureBalanceCache,
             }
@@ -141,8 +134,7 @@ export const deleteTransaction = async (req, res, next) => {
         const transactionInfo = await deleteTransactionService(
             { transaction: req.transaction },
             {
-                dbOperation,
-                transactionModel,
+                transactionRepository,
                 balanceCache,
                 ensureBalanceCache,
                 updateCacheBalance
@@ -173,8 +165,7 @@ export const updateTransaction = async (req, res, next) => {
                 payload: validatedData.data
             },
             {
-                dbOperation,
-                transactionModel,
+                transactionRepository,
                 balanceCache,
                 ensureBalanceCache,
                 updateCacheBalance

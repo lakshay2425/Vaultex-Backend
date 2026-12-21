@@ -1,14 +1,13 @@
 import createHttpError from "http-errors";
-import { dbOperation } from '../utilis/advanceFunctions.js';
 
-export const checkOwnerShip = ({ model, fieldToCheck }) => {
+export const checkOwnerShip = ({ repository, fieldToCheck }) => {
 
     return async (req, res, next) => {
         try {
             const transactionId = req.transactionId;
             const userId = req.user?.userId;
 
-            const transactionInfo = await dbOperation(() => model.findById(transactionId), "Failed to retrive transaction record");
+            const transactionInfo = await repository.findById(transactionId);
 
             if (!transactionInfo) return next(createHttpError(404, "Transaction not found"));
 
