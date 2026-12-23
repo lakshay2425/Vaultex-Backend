@@ -32,3 +32,7 @@ The Drizzle migration creates the schema on an empty database; A repeatable Mong
 `npm test` runs isolated PGlite PostgreSQL repository tests; no external database required. `npm run db:generate` generates Drizzle migrations for schema changes.
 
 `GET /health` returns the application health response. Development-only `BYPASS_AUTH=true` assigns the fixed user ID `dev-bypass-user`; never enable in production. Create a shadow profile before writing transactions.
+
+## Development API docs and quality checks
+
+In development only, open `/api-docs/` for Swagger UI or `/api-docs/openapi.json` for the OpenAPI document. Both and their static assets return 404 outside development. See [testers.md](testers.md) for the test inventory and commands. Node 24 is required for HTTP test module mocks. Husky pre-commit: lint and tests; pre-push: build; GitHub Actions verifies lint/tests/build on PRs and main pushes.

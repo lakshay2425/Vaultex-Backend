@@ -5,12 +5,16 @@
   "main": "server.js",
   "scripts": {
     "dev": "node --watch --env-file=.env.development server.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --experimental-test-module-mocks --test test/*.test.js",
     "start": "node server.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:data": "node scripts/migrate-mongo-to-postgres.js",
-    "test:migration:docker": "node scripts/test-migration-docker.js"
+    "test:migration:docker": "node scripts/test-migration-docker.js",
+    "test:http": "node --experimental-test-module-mocks --test test/http.test.js test/docs-production.test.js",
+    "lint": "eslint .",
+    "build": "node scripts/build-check.js",
+    "prepare": "node scripts/prepare-husky.js"
   },
   "keywords": [],
   "author": "",
@@ -27,10 +31,14 @@
     "jwks-rsa": "^4.1.0",
     "mongodb": "^8.0.0",
     "pg": "^8.23.1",
+    "swagger-ui-express": "^5.0.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",
-    "drizzle-kit": "^0.31.11"
+    "drizzle-kit": "^0.31.11",
+    "eslint": "9.35.0",
+    "globals": "16.1.0",
+    "husky": "9.1.7"
   }
 }
