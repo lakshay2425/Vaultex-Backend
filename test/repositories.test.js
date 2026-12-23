@@ -1,85 +1,42 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import { dbOperation } from "../src/utilis/advanceFunctions.js";
-import { createUserRepository } from "../src/repositories/user.js";
-import { createTransactionRepository } from "../src/repositories/transaction.js";
-import { createTransactionService } from "../src/services/transaction.js";
-
-test("user repository returns the database result", async () => {
-    const expectedUser = { _id: "user-1", name: "Test User" };
-    let receivedQuery;
-    const repository = createUserRepository({
-        model: {
-            findOne(query) {
-                receivedQuery = query;
-                return { lean: async () => expectedUser };
-            }
-        },
-        runDbOperation: dbOperation
-    });
-
-    assert.equal(await repository.findById("user-1"), expectedUser);
-    assert.deepEqual(receivedQuery, { _id: "user-1" });
-});
-
-test("repositories keep database errors behind the existing safe error message", async () => {
-    const repository = createTransactionRepository({
-        model: {
-            findOne() {
-                return { lean: async () => { throw new Error("database connection details"); } };
-            }
-        },
-        runDbOperation: dbOperation
-    });
-
-    await assert.rejects(
-        repository.findByIdempotencyKey("request-1"),
-        (error) => error.message === "Failed to check idempotency key" && error.statusCode === 500
-    );
-});
-
-test("transaction service preserves idempotency replay handling through the repository", async () => {
-    const duplicateKeyError = Object.assign(new Error("duplicate key"), { code: 11000 });
-    const existingTransaction = { _id: "transaction-1", idempotencyKey: "request-1" };
-    const balanceCache = {};
-    const result = await createTransactionService({
-        userId: "user-1",
-        amount: 10,
-        type: "income",
-        date: new Date("2026-01-01T00:00:00.000Z"),
-        category: "salary",
-        idempotencyKey: "request-1"
-    }, {
-        transactionRepository: {
-            create: async () => { throw duplicateKeyError; },
-            findByIdempotencyKey: async () => existingTransaction
-        },
-        balanceCache,
-        ensureBalanceCache: async (userId) => { balanceCache[userId] = { balance: 0 }; },
-        updateCacheBalance: async () => assert.fail("replays must not update the balance")
-    });
-
-    assert.equal(result.success, true);
-    assert.equal(result.replay, true);
-    assert.equal(result.data.transactionData, existingTransaction);
-});
-
-test("transaction service maps database write failures to the existing 500 response", async () => {
-    const balanceCache = {};
-    await assert.rejects(
-        createTransactionService({
-            userId: "user-1",
-            amount: 10,
-            type: "income",
-            date: new Date("2026-01-01T00:00:00.000Z"),
-            category: "salary",
-            idempotencyKey: "request-2"
-        }, {
-            transactionRepository: { create: async () => { throw new Error("database connection details"); } },
-            balanceCache,
-            ensureBalanceCache: async (userId) => { balanceCache[userId] = { balance: 0 }; },
-            updateCacheBalance: async () => {}
-        }),
-        (error) => error.message === "Failed to record the transaction" && error.statusCode === 500
-    );
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { migrate } from 'drizzle-orm/pglite/migrator';
+import { createTransactionRepository } from '../src/repositories/transaction.js';
+import { createUserRepository } from '../src/repositories/user.js';
+import { transactionSchema } from '../src/validationSchemas/transaction.js';
+import { dbOperation } from '../src/utilis/advanceFunctions.js';
+import { balances,transactions,categories,idempotencyKeys } from '../src/schema/postgres.js';
+import { eq } from 'drizzle-orm';
+test('PostgreSQL repositories preserve paise, identity, ownership, replay and totals',async()=>{
+ const pg=new PGlite();const database=drizzle(pg);try{
+ await migrate(database,{migrationsFolder:'./drizzle'});
+ const userRepository=createUserRepository({database,runDbOperation:dbOperation});
+ const repository=createTransactionRepository({database,runDbOperation:dbOperation});
+ await userRepository.create({_id:'u1',name:'Owner',role:'user',plan:'free'});
+ await userRepository.create({_id:'u2',name:'Other',role:'user',plan:'free'});
+ assert.equal((await userRepository.findById('u1'))._id,'u1');
+ assert.equal(await userRepository.create({_id:'u1',name:'Duplicate'}),null);
+ const input={userId:'u1',amount:1234,type:'income',date:new Date('2020-01-01'),category:'salary',idempotencyKey:'key'};
+ assert.equal(transactionSchema.safeParse({...input,amount:12.34}).success,false);
+ const added=await repository.create(input);assert.equal(added.transaction.amount,1234);
+ assert.equal((await repository.create(input)).transaction._id,added.transaction._id);
+ assert.equal((await repository.create({...input,amount:999})).errorType,409);
+ assert.equal((await repository.create({...input,userId:'u2'})).replay,false);
+ const expense=await repository.create({...input,type:'expense',amount:100,category:'food',idempotencyKey:'expense'});
+ assert.equal(expense.transaction.amount,100);
+ assert.equal((await repository.create({...input,type:'expense',amount:2000,idempotencyKey:'too-high'})).errorType,400);
+ assert.equal(await repository.updateForUser({transactionId:expense.transaction._id,userId:'u2',updateData:{amount:200}}),null);
+ await repository.updateForUser({transactionId:expense.transaction._id,userId:'u1',updateData:{amount:200}});
+ assert.equal((await repository.getAnalytics({userId:'u1'}))[0].totals[0].totalExpense,200);
+ assert.equal(await repository.softDeleteForUser({transactionId:expense.transaction._id,userId:'u1',deletedAt:new Date()}),true);
+ assert.equal(await repository.softDeleteForUser({transactionId:expense.transaction._id,userId:'u1',deletedAt:new Date()}),false);
+ assert.equal((await repository.findForUser({userId:'u1'})).length,1);
+ assert.equal((await database.select().from(balances).where(eq(balances.userId,'u1')))[0].balance,1234n);
+ const [otherCat]=await database.select().from(categories).where(eq(categories.userId,'u2'));
+ const [ownerTxn]=await database.select().from(transactions).where(eq(transactions.userId,'u1'));
+ await assert.rejects(database.update(transactions).set({categoryId:otherCat.id}).where(eq(transactions.id,ownerTxn.id)));
+ assert.equal((await database.select().from(idempotencyKeys)).length,3);
+ }finally{await pg.close();}
 });

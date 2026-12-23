@@ -1,3 +1,5 @@
+> Historical MongoDB-era design record. For the current PostgreSQL branch, [POSTGRES.md](POSTGRES.md) supersedes the persistence, balance and idempotency design below.
+
 # Architecture & Design Decisions
 
 This document records intentional decisions made during the evolution of **Vaultex v1**, including changes from the concurrency and user-profile hardening work.

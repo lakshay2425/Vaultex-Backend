@@ -41,6 +41,7 @@ export const createUserProfileService = async (input, dependencies) => {
     };
 
     const newUser = await userRepository.create(userPayload);
+    if (!newUser) return {success:false,status:409,message:'User profile already exists'};
 
     return {
         success: true,

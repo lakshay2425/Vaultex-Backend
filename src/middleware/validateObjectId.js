@@ -1,9 +1,8 @@
 import * as z from 'zod'
-import mongoose from 'mongoose'
 import createHttpError from 'http-errors'
 
 
-const objectIdSchema = z.string().refine((val) => mongoose.Types.ObjectId.isValid(val), {
+const objectIdSchema = z.string().refine((val) => /^[0-9a-f]{24}$/i.test(val), {
   message: 'Invalid ObjectId format',
 })
 

@@ -1,45 +1,24 @@
 name: vaultex-dev
-
 services:
-  # app:
-  #   build:
-  #     context: ../
-  #     dockerfile: ./Docker/Dockerfile.dev
-  #   ports:
-  #     - "3000:3000"
-  #   env_file:
-  #     - ../.env.development
-  #   depends_on:
-  #     - mongo
-  #   volumes:
-  #     - ../:/app
-  #     - /app/node_modules
-  #   networks:
-  #     - app-network
-  #   develop:
-  #     watch:
-  #       - action: sync
-  #         path: ../
-  #         target: /app
-  #         ignore:
-  #           - node_modules/
-  #       - action: rebuild
-  #         path: ../package.json
-
-  mongo:
-    image: mongo:latest
+  postgres:
+    image: postgres:16
     ports:
-      - "27017:27017"
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: vaultex
+      POSTGRES_PASSWORD: vaultex_dev
+      POSTGRES_DB: vaultex
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+  mongo:
+    image: mongo:7
+    ports:
+      - "127.0.0.1:27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: vaultex
+      MONGO_INITDB_ROOT_PASSWORD: vaultex_dev
     volumes:
       - mongo-data:/data/db
-    environment:
-      - MONGO_INITDB_ROOT_USERNAME=admin
-      - MONGO_INITDB_ROOT_PASSWORD=password
-    networks:
-      - app-network
-
-networks:
-  app-network:
-
 volumes:
   mongo-data:
+  postgres-data:

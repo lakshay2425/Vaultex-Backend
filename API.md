@@ -1,4 +1,6 @@
-# Vaultex — API Contract (v1)
+# Vaultex — API Contract (v1, PostgreSQL branch)
+
+**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Reject fractional amounts in paise; no implicit rounding or coercion. Existing transaction IDs retain 24-hex shape to support the future data migration.
 
 Use this document to build and integrate a React frontend against the evolved backend.
 
@@ -41,7 +43,7 @@ Authentication is handled by an **external auth service**. This backend only ver
 | Algorithm | `RS256` |
 | Issuer | `auth-service` |
 | JWKS | `https://authentication.lakshaymahajan.com/.well-known/jwks.json` |
-| Identity claim | `sub` — opaque string from the auth service (not a MongoDB ObjectId) |
+| Identity claim | `sub` — opaque string from the auth service (not a 24-hex transaction ID) |
 | Extra claim | `userInfo.userEmail` |
 | Mapped to request | `req.user = { userId: sub, email: userInfo.userEmail }` |
 
@@ -207,7 +209,7 @@ Applies to **POST /transactions**, **PATCH /transactions/:id**, **DELETE /transa
 The server acquires the lock atomically at middleware entry (`acquireUserLock`):
 
 - If the user's cache status is already `processing` and the incoming write is a **different** operation / idempotency key → reject with `409`.
-- If `POST /transactions` arrives with the **same** `X-Idempotency-Key` as the in-flight create → allow through (same-key pass-through). Idempotency lookup / unique-index race in the create path returns `200` + `Idempotency-Replay: true`. Pass-through requests do not own or release the lock.
+- If `POST /transactions` arrives with the **same** `X-Idempotency-Key` as the in-flight create → allow through (same-key pass-through with validated payload hash comparison). Idempotency lookup / unique-index race in the create path returns `200` + `Idempotency-Replay: true`. Pass-through requests do not own or release the lock.
 - Otherwise status is set to `processing` (and `processingIdempotencyKey` is stored for creates) and released when the owner's HTTP response finishes (`res.finish`) or the connection closes (`res.close`).
 
 ```json
@@ -399,7 +401,7 @@ All transaction endpoints are scoped to the authenticated user. Soft-deleted row
 | `type` | `"income"` \| `"expense"` — immutable after create |
 | `date` | Immutable after create |
 | `deletedAt` | `null` when active; ISO date when soft-deleted |
-| `idempotencyKey` | Set only on create; unique across all transactions |
+| `idempotencyKey` | Set only on create; unique per user; reuse with different validated payload returns 409 |
 
 ---
 
@@ -504,7 +506,7 @@ Create a transaction. **Idempotent.**
 
 | Field | Type | Required | Rules |
 |---|---|---|---|
-| `amount` | `number` | Yes | `> 0`, max `1000000000`. Coerced from string if needed (e.g. `"12"` → `12`) |
+| `amount` | `number` | Yes | Positive integer paise, max `100000000000`; strings and fractional paise rejected |
 | `type` | `string` | Yes | `"income"` or `"expense"` only |
 | `date` | ISO date string | Yes | Coerced to `Date`; **cannot be in the future** |
 | `category` | `string` | Yes | Trimmed, 1–50 chars |
@@ -597,7 +599,7 @@ Update a transaction owned by the authenticated user.
 
 | Param | Type | Required | Rules |
 |---|---|---|---|
-| `transactionId` | MongoDB ObjectId string | Yes | Valid ObjectId format |
+| `transactionId` | 24-hex transaction ID string | Yes | Valid ObjectId format |
 
 #### Request body
 
@@ -613,7 +615,7 @@ All fields optional, but **at least one mutable field** must be present after va
 
 | Field | Mutable | Rules |
 |---|---|---|
-| `amount` | Yes | Same as create: `> 0`, max `1000000000` |
+| `amount` | Yes | Same as create: `> 0`, max `100000000000` |
 | `category` | Yes | Trimmed, 1–50 chars |
 | `description` | Yes | Optional field. When provided: trimmed, 1–500 chars. Omit / `null` / `""` are ignored (no update) |
 | `type` | **No** | Rejected by schema → `400 Invalid data` |
@@ -675,7 +677,7 @@ Soft-delete a transaction (`deletedAt` set to now). Never hard-deletes.
 
 | Param | Type | Required |
 |---|---|---|
-| `transactionId` | MongoDB ObjectId string | Yes |
+| `transactionId` | 24-hex transaction ID string | Yes |
 
 #### Success `200`
 

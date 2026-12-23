@@ -4,15 +4,8 @@ import { returnResponse } from '../utilis/returnResponse.js';
 import createHttpError from 'http-errors';
 import { LAB_CATEGORIES } from '../constants/labCategories.js';
 import { createTransactionService, deleteLabTransactionsService, deleteTransactionService, getUserTransactionsService, updateTransactionService } from '../services/transaction.js';
-import { ensureBalanceCache as ensureBalanceCacheFn, updateCacheBalance as updateCacheBalanceFn } from '../utilis/balanceCache.js';
 
-export const balanceCache = {} // Structure: { userId: { balance: Number, status: "processing" | "idle", processingIdempotencyKey: string | null, lastUpdatedAt: Number } }
-
-const ensureBalanceCache = (userId) =>
-    ensureBalanceCacheFn(userId, balanceCache, transactionRepository);
-
-const updateCacheBalance = (userId, amount, type) =>
-    updateCacheBalanceFn(userId, amount, type, balanceCache, transactionRepository);
+export const balanceCache = {} // Structure: { userId: { status: "processing" | "idle", processingIdempotencyKey: string | null, lastUpdatedAt: Number } }
 
 export const getUserTransactions = async (req, res, next) => {
     try {
@@ -49,21 +42,6 @@ export const createTransaction = async (req, res, next) => {
         }
         const idempotencyKey = idempotencyValidation.data.idempotencyKey;
 
-        const existingTransaction = await transactionRepository.findByIdempotencyKey(idempotencyKey);
-
-        if (existingTransaction) {
-            return returnResponse(
-                "This transaction has already been processed",
-                res,
-                200,
-                {
-                    transactionID: existingTransaction._id,
-                    transactionData: existingTransaction
-                },
-                { "Idempotency-Replay": "true" }
-            );
-        }
-
         const validatedData = transactionSchema.safeParse(req.body);
         if (!validatedData.success) {
             console.error(validatedData.error.format());
@@ -79,10 +57,7 @@ export const createTransaction = async (req, res, next) => {
                 ...validatedData.data
             },
             {
-                transactionRepository,
-                balanceCache,
-                ensureBalanceCache,
-                updateCacheBalance
+                transactionRepository
             }
         );
 
@@ -113,9 +88,7 @@ export const deleteLabTransactions = async (req, res, next) => {
         const transactionInfo = await deleteLabTransactionsService(
             { userId, labCategories: LAB_CATEGORIES },
             {
-                transactionRepository,
-                balanceCache,
-                ensureBalanceCache,
+                transactionRepository
             }
         );
 
@@ -134,10 +107,7 @@ export const deleteTransaction = async (req, res, next) => {
         const transactionInfo = await deleteTransactionService(
             { transaction: req.transaction },
             {
-                transactionRepository,
-                balanceCache,
-                ensureBalanceCache,
-                updateCacheBalance
+                transactionRepository
             }
         );
         if (!transactionInfo.success) {
@@ -165,10 +135,7 @@ export const updateTransaction = async (req, res, next) => {
                 payload: validatedData.data
             },
             {
-                transactionRepository,
-                balanceCache,
-                ensureBalanceCache,
-                updateCacheBalance
+                transactionRepository
             }
         );
 

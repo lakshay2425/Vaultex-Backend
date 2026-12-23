@@ -4,7 +4,7 @@ import cors from 'cors';
 import { config } from './src/config/config.js';
 import globalErrorHandler from './src/middleware/globalErrorHandler.js';
 import indexRouter from './src/routes/indexRouter.js';
-import { connectToDatabase } from './src/config/mongoose.js';
+import { connectToDatabase } from './src/config/postgres.js';
 
 const app = express();
 const allowedOrigins = [config.get("AUTH_URL"), config.get("FRONTEND_URL")];

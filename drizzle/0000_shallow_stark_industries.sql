@@ -1,0 +1,114 @@
+CREATE TYPE "public"."transaction_type" AS ENUM('income', 'expense');--> statement-breakpoint
+CREATE TABLE "balances" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"key" text NOT NULL,
+	"label" text NOT NULL,
+	"balance" bigint DEFAULT 0 NOT NULL,
+	CONSTRAINT "balance_user_key" UNIQUE("user_id","key"),
+	CONSTRAINT "balance_user_id" UNIQUE("user_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "categories" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"key" text NOT NULL,
+	"label" varchar(50) NOT NULL,
+	CONSTRAINT "category_user_key" UNIQUE("user_id","key"),
+	CONSTRAINT "category_user_id" UNIQUE("user_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "idempotency_keys" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"key" varchar(255) NOT NULL,
+	"type" text NOT NULL,
+	"hash" text,
+	CONSTRAINT "idem_user_type_key" UNIQUE("user_id","type","key"),
+	CONSTRAINT "idem_user_id" UNIQUE("user_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "occasion_entries" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"occasion_id" uuid NOT NULL,
+	"transaction_id" text NOT NULL,
+	CONSTRAINT "occasion_transaction" UNIQUE("occasion_id","transaction_id")
+);
+--> statement-breakpoint
+CREATE TABLE "occasions" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"occasion_name" text NOT NULL,
+	"happened_at" timestamp with time zone NOT NULL,
+	"description" text,
+	CONSTRAINT "occasion_user_id" UNIQUE("user_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "reimbursements" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"transaction_id" text NOT NULL,
+	"amount" bigint NOT NULL,
+	"source" text NOT NULL,
+	CONSTRAINT "reimbursement_positive" CHECK ("reimbursements"."amount" > 0)
+);
+--> statement-breakpoint
+CREATE TABLE "suggested_transactions" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"balance_id" uuid NOT NULL,
+	"category_id" uuid NOT NULL,
+	"type" "transaction_type" NOT NULL,
+	"default_amount" bigint DEFAULT 0 NOT NULL,
+	CONSTRAINT "suggested_amount_nonnegative" CHECK ("suggested_transactions"."default_amount" >= 0)
+);
+--> statement-breakpoint
+CREATE TABLE "transactions" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_id" text NOT NULL,
+	"balance_id" uuid,
+	"category_id" uuid,
+	"legacy_category" varchar(50),
+	"idempotency_key_id" uuid NOT NULL,
+	"amount" bigint NOT NULL,
+	"type" "transaction_type" NOT NULL,
+	"date" timestamp with time zone NOT NULL,
+	"description" varchar(500),
+	"deleted_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "txn_user_id" UNIQUE("user_id","id"),
+	CONSTRAINT "txn_idempotency" UNIQUE("idempotency_key_id"),
+	CONSTRAINT "transaction_positive_amount" CHECK ("transactions"."amount" > 0),
+	CONSTRAINT "transaction_category_present" CHECK ("transactions"."category_id" is not null or "transactions"."legacy_category" is not null)
+);
+--> statement-breakpoint
+CREATE TABLE "users" (
+	"id" text PRIMARY KEY NOT NULL,
+	"name" text NOT NULL,
+	"role" text DEFAULT 'user' NOT NULL,
+	"plan" text DEFAULT 'free' NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "balances" ADD CONSTRAINT "balances_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "categories" ADD CONSTRAINT "categories_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "idempotency_keys" ADD CONSTRAINT "idempotency_keys_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "occasion_entries" ADD CONSTRAINT "occasion_entries_user_id_occasion_id_occasions_user_id_id_fk" FOREIGN KEY ("user_id","occasion_id") REFERENCES "public"."occasions"("user_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "occasion_entries" ADD CONSTRAINT "occasion_entries_user_id_transaction_id_transactions_user_id_id_fk" FOREIGN KEY ("user_id","transaction_id") REFERENCES "public"."transactions"("user_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "occasions" ADD CONSTRAINT "occasions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "reimbursements" ADD CONSTRAINT "reimbursements_transaction_id_transactions_id_fk" FOREIGN KEY ("transaction_id") REFERENCES "public"."transactions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "suggested_transactions" ADD CONSTRAINT "suggested_transactions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "suggested_transactions" ADD CONSTRAINT "suggested_transactions_user_id_balance_id_balances_user_id_id_fk" FOREIGN KEY ("user_id","balance_id") REFERENCES "public"."balances"("user_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "suggested_transactions" ADD CONSTRAINT "suggested_transactions_user_id_category_id_categories_user_id_id_fk" FOREIGN KEY ("user_id","category_id") REFERENCES "public"."categories"("user_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_user_id_balance_id_balances_user_id_id_fk" FOREIGN KEY ("user_id","balance_id") REFERENCES "public"."balances"("user_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_user_id_category_id_categories_user_id_id_fk" FOREIGN KEY ("user_id","category_id") REFERENCES "public"."categories"("user_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_user_id_idempotency_key_id_idempotency_keys_user_id_id_fk" FOREIGN KEY ("user_id","idempotency_key_id") REFERENCES "public"."idempotency_keys"("user_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "occasion_user_date" ON "occasions" USING btree ("user_id","happened_at");--> statement-breakpoint
+CREATE INDEX "reimbursement_transaction" ON "reimbursements" USING btree ("transaction_id");--> statement-breakpoint
+CREATE INDEX "suggested_user" ON "suggested_transactions" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "txn_balance_deleted_date" ON "transactions" USING btree ("balance_id","deleted_at","date");--> statement-breakpoint
+CREATE INDEX "txn_user_deleted_date" ON "transactions" USING btree ("user_id","deleted_at","date");--> statement-breakpoint
+CREATE INDEX "txn_category" ON "transactions" USING btree ("category_id");
