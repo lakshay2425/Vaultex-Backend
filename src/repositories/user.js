@@ -8,7 +8,7 @@ export const createUserRepository=({database,runDbOperation})=>({
  create:payload=>runDbOperation(()=>database.transaction(async tx=>{
  const [u]=await tx.insert(users).values({id:payload._id,name:payload.name,role:payload.role,plan:payload.plan}).onConflictDoNothing().returning();
  if(!u)return null;
- await tx.insert(balances).values({userId:u.id,key:'default',label:'Default'});
+ await tx.insert(balances).values({userId:u.id,key:'online',label:'Online'});
  return serialize(u);
  }),'Failed to create user profile')
 });

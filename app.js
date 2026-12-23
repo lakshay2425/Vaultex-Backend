@@ -11,6 +11,7 @@ const allowedOrigins = [config.get("AUTH_URL"), config.get("FRONTEND_URL")];
 app.use(cors({
     origin: allowedOrigins,
     credentials: true,
+    exposedHeaders: ['X-Vaultex-Money-Unit','Idempotency-Replay'],
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
 }));
 
@@ -20,7 +21,7 @@ app.use(cookieParser());
 app.use("/api", indexRouter);
 
 app.get("/health", (req, res) => {
-    res.status(200).json({ message: "Ok" })
+    res.set("X-Vaultex-Money-Unit","paise").set("Cache-Control","no-store").status(200).json({ message: "Ok", moneyUnit: "paise" })
 })
 
 app.use(globalErrorHandler)

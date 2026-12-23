@@ -6,10 +6,10 @@ Backend for recording and reviewing income and expenses. Authentication uses an 
 
 This branch uses Express 5, PostgreSQL, Drizzle ORM and Zod. Repository methods own database calls; services map results and controllers handle HTTP.
 
-- Integer paise via BIGINT, exact arithmetic, safe JSON values. ₹12.34 = 1234 paise.
+- Integer paise via BIGINT, exact arithmetic, safe JSON values. Monetary endpoints require the paise version header; see API.md. ₹12.34 = 1234 paise.
 - Scoped idempotency (user + key + request hash); row-lock protected balance and transaction writes.
 - Soft deletion; user ownership and relational constraints.
-- Default balance and per-user category mapping preserve the existing endpoint surface. Other whiteboard tables are schema foundations only.
+- Default Online balance and per-user normalized category mapping preserve the existing endpoint surface. Other whiteboard tables are schema foundations only.
 
 See [API contract](API.md) and [PostgreSQL design notes](POSTGRES.md). The prior MongoDB architecture decisions are retained as historical context in [decision.md](decision.md).
 

@@ -1,7 +1,8 @@
 import { MongoClient } from 'mongodb';
 import { fileURLToPath } from 'node:url';
 import { and, eq, sql } from 'drizzle-orm';
-import { users,transactions,idempotencyKeys } from '../src/schema/postgres.js';
+import { normalizeCategory } from '../src/utilis/category.js';
+import { users,transactions,idempotencyKeys,balances,categories } from '../src/schema/postgres.js';
 
 export function rupeesToPaise(value){
  const str=String(value);const match=/^(\d+)(?:\.(\d{1,2}))?$/.exec(str);
@@ -18,19 +19,23 @@ function checkRow(actual,expected){
  const got=actual?.[key];if(value instanceof Date?!(got instanceof Date)||got.getTime()!==value.getTime():got!==value)throw new Error('Existing target differs for '+expected.id+' field '+key);
  }
 }
-const add=(map,id,amount=0n)=>{const row=map.get(id)??{count:0,totalPaise:0n};row.count++;row.totalPaise+=amount;map.set(id,row);};
+const emptyCounts=()=>({count:0,totalPaise:0n,incomePaise:0n,expensePaise:0n,deleted:0});
+const add=(map,id,transaction)=>{const row=map.get(id)??emptyCounts();row.count++;if(transaction.deletedAt)row.deleted++;else if(transaction.type==='income'){row.incomePaise+=transaction.amount;row.totalPaise+=transaction.amount;}else{row.expensePaise+=transaction.amount;row.totalPaise-=transaction.amount;}map.set(id,row);};
 export async function migrateLegacy({sourceUsers,sourceTransactions,database}){
  return database.transaction(async tx=>{
  // Prevent concurrent import runs. Stop application writes before invoking.
  await tx.execute(sql`select pg_advisory_xact_lock(837261901)`);
  let userCount=0,txnCount=0,usersInserted=0,transactionsInserted=0;
- const sourceCounts=new Map(),sourceIds=new Set(),transactionIds=new Set();
+ const sourceCounts=new Map(),sourceIds=new Set(),transactionIds=new Set(),onlineBalances=new Map(),sourceCategories=new Map();
  for await(const u of sourceUsers){
  const userId=id(u._id);if(sourceIds.has(userId))throw new Error('Duplicate source user '+userId);sourceIds.add(userId);
  const row={id:userId,name:str(u.name,'user name'),role:str(u.role??'user','role'),plan:str(u.plan??'free','plan'),createdAt:date(u.createdAt),updatedAt:date(u.updatedAt)};
  const [inserted]=await tx.insert(users).values(row).onConflictDoNothing().returning();
  if(inserted)usersInserted++;else{const [existing]=await tx.select().from(users).where(eq(users.id,row.id));checkRow(existing,row);}
- userCount++;sourceCounts.set(row.id,{count:0,totalPaise:0n});
+ userCount++;sourceCounts.set(row.id,emptyCounts());
+ const [createdBalance]=await tx.insert(balances).values({userId,key:'online',label:'Online',balance:0n}).onConflictDoNothing().returning();
+ const [existingBalance]=createdBalance?[]:await tx.select().from(balances).where(and(eq(balances.userId,userId),eq(balances.key,'online')));
+ const balance=createdBalance??existingBalance;if(!balance||balance.label!=='Online')throw new Error('Online balance mismatch: '+userId);onlineBalances.set(userId,{row:balance,created:!!createdBalance});
  }
  for await(const t of sourceTransactions){
  const transactionId=id(t._id),userId=id(t.userId);if(!/^[0-9a-f]{24}$/i.test(transactionId))throw new Error('Invalid legacy transaction ID '+transactionId);
@@ -38,21 +43,42 @@ export async function migrateLegacy({sourceUsers,sourceTransactions,database}){
  if(!sourceIds.has(userId))throw new Error('Orphan transaction '+transactionId);
  const key=str(t.idempotencyKey,'idempotency key',255);
  if(!['income','expense'].includes(t.type))throw new Error('Invalid transaction type '+transactionId);
- const type='transaction.create';let [idem]=await tx.select().from(idempotencyKeys).where(and(eq(idempotencyKeys.userId,userId),eq(idempotencyKeys.type,type),eq(idempotencyKeys.key,key)));
+ const type='transaction';let [idem]=await tx.select().from(idempotencyKeys).where(and(eq(idempotencyKeys.userId,userId),eq(idempotencyKeys.type,type),eq(idempotencyKeys.key,key)));
  if(!idem){[idem]=await tx.insert(idempotencyKeys).values({userId,key,type,hash:null}).returning();}
  if(idem.hash!==null)throw new Error('Existing idempotency key has nonlegacy hash: '+transactionId);
- const row={id:transactionId,userId,balanceId:null,categoryId:null,legacyCategory:str(t.category,'category',50),idempotencyKeyId:idem.id,amount:rupeesToPaise(t.amount),type:t.type,date:date(t.date),description:t.description==null?null:str(t.description,'description',500),deletedAt:t.deletedAt==null?null:date(t.deletedAt),createdAt:date(t.createdAt),updatedAt:date(t.updatedAt)};
+ const {key:categoryKey,label}=normalizeCategory(t.category);const [newCategory]=await tx.insert(categories).values({userId,key:categoryKey,label}).onConflictDoNothing().returning();
+ const [existingCategory]=newCategory?[]:await tx.select().from(categories).where(and(eq(categories.userId,userId),eq(categories.key,categoryKey)));
+ const category=newCategory??existingCategory;if(!category||category.label!==label)throw new Error('Category label mismatch: '+userId+'/'+categoryKey);
+ sourceCategories.set(JSON.stringify([userId,categoryKey]),category);
+ const row={id:transactionId,userId,balanceId:onlineBalances.get(userId).row.id,categoryId:category.id,idempotencyKeyId:idem.id,amount:rupeesToPaise(t.amount),type:t.type,date:date(t.date),description:t.description==null?null:str(t.description,'description',500),deletedAt:t.deletedAt==null?null:date(t.deletedAt),createdAt:date(t.createdAt),updatedAt:date(t.updatedAt)};
  const [inserted]=await tx.insert(transactions).values(row).onConflictDoNothing().returning();
  if(inserted)transactionsInserted++;else {const [existing]=await tx.select().from(transactions).where(eq(transactions.id,row.id));checkRow(existing,row);}
- txnCount++;add(sourceCounts,userId,row.deletedAt?0n:row.type==='income'?row.amount:-row.amount);
+ txnCount++;add(sourceCounts,userId,row);
  }
  const targetUsers=await tx.select({id:users.id}).from(users);
- const groups=await tx.select({userId:transactions.userId,count:sql`count(*)::text`,total:sql`coalesce(sum(case when ${transactions.deletedAt} is not null then 0 when ${transactions.type}='income' then ${transactions.amount} else -${transactions.amount} end),0)::text`}).from(transactions).groupBy(transactions.userId);
- const targetCounts=new Map(groups.map(r=>[r.userId,{count:Number(r.count),totalPaise:BigInt(r.total)}]));
+ const targetTxns=await tx.select().from(transactions);
+ const targetCategories=await tx.select().from(categories);
+ const targetBalances=await tx.select().from(balances);
+ const targetIdem=await tx.select().from(idempotencyKeys);
+ const targetCounts=new Map();
+ for(const r of targetTxns){if(!transactionIds.has(r.id))throw new Error('Unexpected target transaction '+r.id);add(targetCounts,r.userId,r);}
  if(targetUsers.length!==userCount||targetUsers.some(u=>!sourceIds.has(u.id)))throw new Error('Source and target user counts/IDs differ');
- const targetTxnCount=groups.reduce((sum,r)=>sum+Number(r.count),0);if(txnCount!==targetTxnCount)throw new Error('Source and target transaction counts differ');
- const perUser=[...sourceCounts].map(([userId,mongo])=>{const pg=targetCounts.get(userId)??{count:0,totalPaise:0n};if(pg.count!==mongo.count||pg.totalPaise!==mongo.totalPaise)throw new Error('Per-user reconciliation failed for '+userId);return {userId,mongoTransactions:mongo.count,postgresTransactions:pg.count,mongoNetPaise:mongo.totalPaise.toString(),postgresNetPaise:pg.totalPaise.toString()};});
- return {mongodb:{users:userCount,transactions:txnCount,total:userCount+txnCount},postgresql:{users:targetUsers.length,transactions:targetTxnCount,total:targetUsers.length+targetTxnCount},inserted:{users:usersInserted,transactions:transactionsInserted},perUser};
+ if(txnCount!==targetTxns.length||targetIdem.length!==txnCount)throw new Error('Source and target transaction/idempotency counts differ');
+ if(targetCategories.length!==sourceCategories.size||targetCategories.some(c=>{const expected=sourceCategories.get(JSON.stringify([c.userId,c.key]));return !expected||expected.id!==c.id||expected.label!==c.label;}))throw new Error('Category reconciliation failed');
+ if(targetBalances.length!==userCount||targetBalances.some(b=>!onlineBalances.has(b.userId)||b.key!=='online'||b.label!=='Online'))throw new Error('Online balance reconciliation failed');
+ const perUser=[];
+ for(const [userId,mongo] of sourceCounts){
+ const pg=targetCounts.get(userId)??emptyCounts();
+ for(const key of Object.keys(mongo))if(pg[key]!==mongo[key])throw new Error('Per-user reconciliation failed for '+userId+' field '+key);
+ const {row:balance,created}=onlineBalances.get(userId);
+ if(!Number.isSafeInteger(Number(mongo.totalPaise)))throw new Error('Balance exceeds safe JSON range for '+userId);
+ if(created)await tx.update(balances).set({balance:mongo.totalPaise}).where(eq(balances.id,balance.id));
+ else if(balance.balance!==mongo.totalPaise)throw new Error('Existing online balance differs for '+userId);
+ const [actual]=await tx.select().from(balances).where(eq(balances.id,balance.id));if(actual.balance!==mongo.totalPaise)throw new Error('Balance verification failed');
+ const format=x=>({transactions:x.count,deleted:x.deleted,incomePaise:x.incomePaise.toString(),expensePaise:x.expensePaise.toString(),netPaise:x.totalPaise.toString()});
+ perUser.push({userId,mongodb:format(mongo),postgresql:format(pg),mongoTransactions:mongo.count,postgresTransactions:pg.count,mongoNetPaise:mongo.totalPaise.toString(),postgresNetPaise:pg.totalPaise.toString(),onlineBalance:{id:balance.id,key:balance.key,label:balance.label,amountPaise:actual.balance.toString()},categories:[...sourceCategories.values()].filter(c=>c.userId===userId).map(({id,key,label})=>({id,key,label}))});
+ }
+ return {mongodb:{users:userCount,transactions:txnCount,total:userCount+txnCount},postgresql:{users:targetUsers.length,transactions:targetTxns.length,total:targetUsers.length+targetTxns.length},generated:{balances:targetBalances.length,categories:targetCategories.length,idempotencyKeys:targetIdem.length},inserted:{users:usersInserted,transactions:transactionsInserted},perUser};
  });
 }
 async function main(){

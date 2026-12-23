@@ -66,9 +66,8 @@ CREATE TABLE "suggested_transactions" (
 CREATE TABLE "transactions" (
 	"id" text PRIMARY KEY NOT NULL,
 	"user_id" text NOT NULL,
-	"balance_id" uuid,
-	"category_id" uuid,
-	"legacy_category" varchar(50),
+	"balance_id" uuid NOT NULL,
+	"category_id" uuid NOT NULL,
 	"idempotency_key_id" uuid NOT NULL,
 	"amount" bigint NOT NULL,
 	"type" "transaction_type" NOT NULL,
@@ -79,8 +78,7 @@ CREATE TABLE "transactions" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "txn_user_id" UNIQUE("user_id","id"),
 	CONSTRAINT "txn_idempotency" UNIQUE("idempotency_key_id"),
-	CONSTRAINT "transaction_positive_amount" CHECK ("transactions"."amount" > 0),
-	CONSTRAINT "transaction_category_present" CHECK ("transactions"."category_id" is not null or "transactions"."legacy_category" is not null)
+	CONSTRAINT "transaction_positive_amount" CHECK ("transactions"."amount" > 0)
 );
 --> statement-breakpoint
 CREATE TABLE "users" (

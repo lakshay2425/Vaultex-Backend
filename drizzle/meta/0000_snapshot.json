@@ -1,5 +1,5 @@
 {
-  "id": "1aed915b-34fe-4113-88b5-e898bb889d1c",
+  "id": "d3064cbe-30ea-4178-bcdc-b83809904fdc",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -602,19 +602,13 @@
           "name": "balance_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "category_id": {
           "name": "category_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
-        },
-        "legacy_category": {
-          "name": "legacy_category",
-          "type": "varchar(50)",
-          "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "idempotency_key_id": {
           "name": "idempotency_key_id",
@@ -822,10 +816,6 @@
         "transaction_positive_amount": {
           "name": "transaction_positive_amount",
           "value": "\"transactions\".\"amount\" > 0"
-        },
-        "transaction_category_present": {
-          "name": "transaction_category_present",
-          "value": "\"transactions\".\"category_id\" is not null or \"transactions\".\"legacy_category\" is not null"
         }
       },
       "isRLSEnabled": false

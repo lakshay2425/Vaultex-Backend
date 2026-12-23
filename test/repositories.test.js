@@ -20,8 +20,8 @@ test('PostgreSQL repositories preserve paise, identity, ownership, replay and to
  assert.equal(await userRepository.create({_id:'u1',name:'Duplicate'}),null);
  const input={userId:'u1',amount:1234,type:'income',date:new Date('2020-01-01'),category:'salary',idempotencyKey:'key'};
  assert.equal(transactionSchema.safeParse({...input,amount:12.34}).success,false);
- const added=await repository.create(input);assert.equal(added.transaction.amount,1234);
- assert.equal((await repository.create(input)).transaction._id,added.transaction._id);
+ const added=await repository.create(input);assert.equal(added.transaction.amount,1234);assert.equal(added.transaction.balance,'Online');assert.equal(added.transaction.category,'Salary');
+ assert.equal((await repository.create({...input,category:' SALARY '})).transaction._id,added.transaction._id);
  assert.equal((await repository.create({...input,amount:999})).errorType,409);
  assert.equal((await repository.create({...input,userId:'u2'})).replay,false);
  const expense=await repository.create({...input,type:'expense',amount:100,category:'food',idempotencyKey:'expense'});
