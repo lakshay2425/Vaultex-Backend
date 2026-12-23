@@ -62,7 +62,7 @@ export const createTransaction = async (req, res, next) => {
         );
 
         if (!transactionInfo.success) {
-            return next(createHttpError(transactionInfo.errorType || 500, transactionInfo.message));
+            return next(createHttpError(transactionInfo.errorType || 500, transactionInfo.message, transactionInfo.code ? { code: transactionInfo.code } : {}));
         }
 
         if (transactionInfo.replay) {
