@@ -63,7 +63,7 @@ export const createTransactionRepository = ({ model, runDbOperation }) => ({
 
     updateForUser: ({ transactionId, userId, updateData }) => runDbOperation(
         () => model.findOneAndUpdate(
-            { _id: transactionId, userId },
+            { _id: transactionId, userId, deletedAt: null },
             { $set: updateData },
             { returnDocument: "after" }
         ),

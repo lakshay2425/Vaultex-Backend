@@ -83,6 +83,11 @@ export const updateTransactionService = async (input, dependencies) => {
     const { userId, transaction, payload } = input;
     const { transactionRepository, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
 
+    // Reject a deleted record before touching the balance cache.
+    if (transaction.deletedAt != null) {
+        return { success: false, message: "Transaction has already been deleted", errorType: 400 };
+    }
+
     await ensureBalanceCache(userId);
 
     const { _id: transactionId, amount, type } = transaction;
@@ -108,6 +113,10 @@ export const updateTransactionService = async (input, dependencies) => {
 
     let updatedTransaction;
     updatedTransaction = await transactionRepository.updateForUser({ transactionId, userId, updateData });
+    // The record could have been deleted since ownership was checked.
+    if (!updatedTransaction) {
+        return { success: false, message: "Transaction has already been deleted", errorType: 400 };
+    }
     if (isAmountUpdated) {
         const amountDifference = payload.amount - amount;
         await updateCacheBalance(userId, amountDifference, type);

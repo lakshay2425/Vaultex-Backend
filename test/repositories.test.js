@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { dbOperation } from "../src/utilis/advanceFunctions.js";
 import { createUserRepository } from "../src/repositories/user.js";
 import { createTransactionRepository } from "../src/repositories/transaction.js";
-import { createTransactionService } from "../src/services/transaction.js";
+import { createTransactionService, updateTransactionService } from "../src/services/transaction.js";
 
 test("user repository returns the database result", async () => {
     const expectedUser = { _id: "user-1", name: "Test User" };
@@ -82,4 +82,47 @@ test("transaction service maps database write failures to the existing 500 respo
         }),
         (error) => error.message === "Failed to record the transaction" && error.statusCode === 500
     );
+});
+
+test("transaction updates only match active transactions owned by the user", async () => {
+    let receivedQuery;
+    const repository = createTransactionRepository({
+        model: {
+            findOneAndUpdate(query) {
+                receivedQuery = query;
+                return Promise.resolve(null);
+            }
+        },
+        runDbOperation: dbOperation
+    });
+    assert.equal(await repository.updateForUser({ transactionId: "transaction-1", userId: "user-1", updateData: { amount: 12 } }), null);
+    assert.deepEqual(receivedQuery, { _id: "transaction-1", userId: "user-1", deletedAt: null });
+});
+
+test("editing a deleted transaction rejects without writing or changing balance", async () => {
+    const result = await updateTransactionService({
+        userId: "user-1",
+        transaction: { _id: "transaction-1", amount: 10, type: "income", deletedAt: new Date() },
+        payload: { amount: 20 }
+    }, {
+        transactionRepository: { updateForUser: async () => assert.fail("must not write") },
+        ensureBalanceCache: async () => assert.fail("must not initialize balance"),
+        updateCacheBalance: async () => assert.fail("must not change balance")
+    });
+    assert.equal(result.success, false);
+    assert.equal(result.errorType, 400);
+});
+
+test("editing a transaction concurrently deleted rejects without changing balance", async () => {
+    const result = await updateTransactionService({
+        userId: "user-1",
+        transaction: { _id: "transaction-1", amount: 10, type: "income", deletedAt: null },
+        payload: { amount: 20 }
+    }, {
+        transactionRepository: { updateForUser: async () => null },
+        ensureBalanceCache: async () => {},
+        updateCacheBalance: async () => assert.fail("must not change balance")
+    });
+    assert.equal(result.success, false);
+    assert.equal(result.errorType, 400);
 });
