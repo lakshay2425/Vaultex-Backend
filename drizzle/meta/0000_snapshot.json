@@ -108,6 +108,19 @@
           "type": "varchar(50)",
           "primaryKey": false,
           "notNull": true
+        },
+        "idempotency_type": {
+          "name": "idempotency_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'category'"
+        },
+        "idempotency_key_id": {
+          "name": "idempotency_key_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -121,6 +134,23 @@
           ],
           "columnsTo": [
             "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "category_idempotency_owner_type_fk": {
+          "name": "category_idempotency_owner_type_fk",
+          "tableFrom": "categories",
+          "tableTo": "idempotency_keys",
+          "columnsFrom": [
+            "user_id",
+            "idempotency_key_id",
+            "idempotency_type"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id",
+            "type"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
@@ -143,10 +173,22 @@
             "user_id",
             "id"
           ]
+        },
+        "category_idempotency": {
+          "name": "category_idempotency",
+          "nullsNotDistinct": false,
+          "columns": [
+            "idempotency_key_id"
+          ]
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "category_idempotency_type": {
+          "name": "category_idempotency_type",
+          "value": "\"categories\".\"idempotency_type\" = 'category'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.idempotency_keys": {
@@ -182,7 +224,7 @@
           "name": "hash",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         }
       },
       "indexes": {},
@@ -212,17 +254,23 @@
             "key"
           ]
         },
-        "idem_user_id": {
-          "name": "idem_user_id",
+        "idem_user_id_type": {
+          "name": "idem_user_id_type",
           "nullsNotDistinct": false,
           "columns": [
             "user_id",
-            "id"
+            "id",
+            "type"
           ]
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "idem_hash_valid": {
+          "name": "idem_hash_valid",
+          "value": "(\"idempotency_keys\".\"hash\" ~ '^[0-9a-f]{64}$' OR (\"idempotency_keys\".\"hash\" = 'LEGACY_TRANSACTION_HASH_UNAVAILABLE' AND \"idempotency_keys\".\"type\" = 'transaction'))"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.occasion_entries": {
@@ -337,6 +385,19 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "idempotency_type": {
+          "name": "idempotency_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'occasion'"
+        },
+        "idempotency_key_id": {
+          "name": "idempotency_key_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
         }
       },
       "indexes": {
@@ -375,6 +436,23 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "occasion_idempotency_owner_type_fk": {
+          "name": "occasion_idempotency_owner_type_fk",
+          "tableFrom": "occasions",
+          "tableTo": "idempotency_keys",
+          "columnsFrom": [
+            "user_id",
+            "idempotency_key_id",
+            "idempotency_type"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id",
+            "type"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -386,10 +464,22 @@
             "user_id",
             "id"
           ]
+        },
+        "occasion_idempotency": {
+          "name": "occasion_idempotency",
+          "nullsNotDistinct": false,
+          "columns": [
+            "idempotency_key_id"
+          ]
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "occasion_idempotency_type": {
+          "name": "occasion_idempotency_type",
+          "value": "\"occasions\".\"idempotency_type\" = 'occasion'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.reimbursements": {
@@ -660,6 +750,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "idempotency_type": {
+          "name": "idempotency_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'transaction'"
         }
       },
       "indexes": {
@@ -777,17 +874,19 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "transactions_user_id_idempotency_key_id_idempotency_keys_user_id_id_fk": {
-          "name": "transactions_user_id_idempotency_key_id_idempotency_keys_user_id_id_fk",
+        "txn_idempotency_owner_type_fk": {
+          "name": "txn_idempotency_owner_type_fk",
           "tableFrom": "transactions",
           "tableTo": "idempotency_keys",
           "columnsFrom": [
             "user_id",
-            "idempotency_key_id"
+            "idempotency_key_id",
+            "idempotency_type"
           ],
           "columnsTo": [
             "user_id",
-            "id"
+            "id",
+            "type"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
@@ -816,6 +915,10 @@
         "transaction_positive_amount": {
           "name": "transaction_positive_amount",
           "value": "\"transactions\".\"amount\" > 0"
+        },
+        "txn_idempotency_type": {
+          "name": "txn_idempotency_type",
+          "value": "\"transactions\".\"idempotency_type\" = 'transaction'"
         }
       },
       "isRLSEnabled": false

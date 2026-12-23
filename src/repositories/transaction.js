@@ -1,17 +1,27 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { and, eq, isNull, inArray, desc, sql } from 'drizzle-orm';
 import { db } from '../config/postgres.js';
-import { users, balances, categories, transactions, idempotencyKeys } from '../schema/postgres.js';
+import { users, balances, categories, transactions, idempotencyKeys, LEGACY_TRANSACTION_HASH_UNAVAILABLE } from '../schema/postgres.js';
 import { normalizeCategory } from '../utilis/category.js';
 import { dbOperation } from '../utilis/advanceFunctions.js';
 export const asPaiseNumber=value=>{const n=Number(value);if(!Number.isSafeInteger(n))throw new RangeError('Amount exceeds safe JSON integer range');return n;};
 const sign=(amount,type)=>type==='income'?amount:-amount;
-const view=({transaction:t,category,idempotencyKey})=>{const {id,idempotencyKeyId,amount,...rest}=t;return {_id:id,...rest,amount:asPaiseNumber(amount),category,balance:'Online',idempotencyKey};};
+const view=({transaction:t,category,idempotencyKey})=>{const {id,idempotencyKeyId,idempotencyType,amount,...rest}=t;return {_id:id,...rest,amount:asPaiseNumber(amount),category,balance:'Online',idempotencyKey};};
 const selectRows=database=>database.select({transaction:transactions,category:categories.label,idempotencyKey:idempotencyKeys.key}).from(transactions).innerJoin(categories,eq(categories.id,transactions.categoryId)).innerJoin(idempotencyKeys,eq(idempotencyKeys.id,transactions.idempotencyKeyId));
-const getCategory=async(tx,userId,value)=>{
+const getCategory=async(tx,userId,value,requestKey)=>{
  const {key,label}=normalizeCategory(value);
- await tx.insert(categories).values({userId,key,label}).onConflictDoNothing();
- const [c]=await tx.select().from(categories).where(and(eq(categories.userId,userId),eq(categories.key,key)));return c.id;
+ const [existing]=await tx.select().from(categories).where(and(eq(categories.userId,userId),eq(categories.key,key)));
+ if(existing)return existing.id;
+ // Called under the user row lock. A create request can create two different resources with the same key,
+ // scoped to their own operation types. PATCH has no idempotency key and keeps the optional link null.
+ let idempotencyKeyId=null;
+ if(requestKey!==undefined){
+  const hash=createHash('sha256').update(JSON.stringify([key,label])).digest('hex');
+  const [categoryKey]=await tx.insert(idempotencyKeys).values({userId,key:requestKey,type:'category',hash}).returning();
+  idempotencyKeyId=categoryKey.id;
+ }
+ const [created]=await tx.insert(categories).values({userId,key,label,idempotencyKeyId}).returning();
+ return created.id;
 };
 const lockUser=async(tx,userId)=>{const [u]=await tx.select({id:users.id}).from(users).where(eq(users.id,userId)).for('update');return !!u;};
 const getBalance=async(tx,userId)=>{
@@ -32,14 +42,14 @@ export const createTransactionRepository=({database,runDbOperation})=>({
   const hash=hashInput(input);
   const [existing]=await tx.select().from(idempotencyKeys).where(and(eq(idempotencyKeys.userId,input.userId),eq(idempotencyKeys.key,input.idempotencyKey),eq(idempotencyKeys.type,"transaction")));
   if(existing){
-   if(existing.hash===null)return {errorType:409,message:'Legacy idempotency key has no request hash; reconcile the existing transaction before retrying'};
+   if(existing.hash===LEGACY_TRANSACTION_HASH_UNAVAILABLE)return {errorType:409,code:'LEGACY_IDEMPOTENCY_KEY',message:'Legacy idempotency key has no request hash; reconcile the existing transaction before retrying'};
    if(existing.hash!==hash)return {errorType:409,message:'Idempotency key reused with different input'};
    const [r]=await selectRows(tx).where(eq(transactions.idempotencyKeyId,existing.id));if(!r)throw new Error('Missing idempotent transaction');
    return {transaction:view(r),replay:true};
   }
   const b=await getBalance(tx,input.userId);const amount=BigInt(input.amount);
   if(input.type==='expense'&&b.balance<amount)return {errorType:400,message:'Insufficient balance for this expense transaction'};
-  const categoryId=await getCategory(tx,input.userId,input.category);
+  const categoryId=await getCategory(tx,input.userId,input.category,input.idempotencyKey);
   const [key]=await tx.insert(idempotencyKeys).values({userId:input.userId,key:input.idempotencyKey,type:"transaction",hash}).returning();
   const [row]=await tx.insert(transactions).values({id:randomBytes(12).toString('hex'),userId:input.userId,balanceId:b.id,categoryId,idempotencyKeyId:key.id,amount,type:input.type,date:input.date,description:input.description}).returning();
   await adjustBalance(tx,b.id,sign(amount,input.type));

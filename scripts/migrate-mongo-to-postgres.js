@@ -2,7 +2,7 @@ import { MongoClient } from 'mongodb';
 import { fileURLToPath } from 'node:url';
 import { and, eq, sql } from 'drizzle-orm';
 import { normalizeCategory } from '../src/utilis/category.js';
-import { users,transactions,idempotencyKeys,balances,categories } from '../src/schema/postgres.js';
+import { users,transactions,idempotencyKeys,balances,categories,LEGACY_TRANSACTION_HASH_UNAVAILABLE } from '../src/schema/postgres.js';
 
 export function rupeesToPaise(value){
  const str=String(value);const match=/^(\d+)(?:\.(\d{1,2}))?$/.exec(str);
@@ -44,11 +44,11 @@ export async function migrateLegacy({sourceUsers,sourceTransactions,database}){
  const key=str(t.idempotencyKey,'idempotency key',255);
  if(!['income','expense'].includes(t.type))throw new Error('Invalid transaction type '+transactionId);
  const type='transaction';let [idem]=await tx.select().from(idempotencyKeys).where(and(eq(idempotencyKeys.userId,userId),eq(idempotencyKeys.type,type),eq(idempotencyKeys.key,key)));
- if(!idem){[idem]=await tx.insert(idempotencyKeys).values({userId,key,type,hash:null}).returning();}
- if(idem.hash!==null)throw new Error('Existing idempotency key has nonlegacy hash: '+transactionId);
+ if(!idem){[idem]=await tx.insert(idempotencyKeys).values({userId,key,type,hash:LEGACY_TRANSACTION_HASH_UNAVAILABLE}).returning();}
+ if(idem.hash!==LEGACY_TRANSACTION_HASH_UNAVAILABLE)throw new Error('Existing idempotency key has nonlegacy hash: '+transactionId);
  const {key:categoryKey,label}=normalizeCategory(t.category);const [newCategory]=await tx.insert(categories).values({userId,key:categoryKey,label}).onConflictDoNothing().returning();
  const [existingCategory]=newCategory?[]:await tx.select().from(categories).where(and(eq(categories.userId,userId),eq(categories.key,categoryKey)));
- const category=newCategory??existingCategory;if(!category||category.label!==label)throw new Error('Category label mismatch: '+userId+'/'+categoryKey);
+ const category=newCategory??existingCategory;if(!category||category.label!==label||category.idempotencyKeyId!==null)throw new Error('Category label mismatch: '+userId+'/'+categoryKey);
  sourceCategories.set(JSON.stringify([userId,categoryKey]),category);
  const row={id:transactionId,userId,balanceId:onlineBalances.get(userId).row.id,categoryId:category.id,idempotencyKeyId:idem.id,amount:rupeesToPaise(t.amount),type:t.type,date:date(t.date),description:t.description==null?null:str(t.description,'description',500),deletedAt:t.deletedAt==null?null:date(t.deletedAt),createdAt:date(t.createdAt),updatedAt:date(t.updatedAt)};
  const [inserted]=await tx.insert(transactions).values(row).onConflictDoNothing().returning();
@@ -64,7 +64,7 @@ export async function migrateLegacy({sourceUsers,sourceTransactions,database}){
  for(const r of targetTxns){if(!transactionIds.has(r.id))throw new Error('Unexpected target transaction '+r.id);add(targetCounts,r.userId,r);}
  if(targetUsers.length!==userCount||targetUsers.some(u=>!sourceIds.has(u.id)))throw new Error('Source and target user counts/IDs differ');
  if(txnCount!==targetTxns.length||targetIdem.length!==txnCount)throw new Error('Source and target transaction/idempotency counts differ');
- if(targetCategories.length!==sourceCategories.size||targetCategories.some(c=>{const expected=sourceCategories.get(JSON.stringify([c.userId,c.key]));return !expected||expected.id!==c.id||expected.label!==c.label;}))throw new Error('Category reconciliation failed');
+ if(targetCategories.length!==sourceCategories.size||targetCategories.some(c=>{const expected=sourceCategories.get(JSON.stringify([c.userId,c.key]));return !expected||expected.id!==c.id||expected.label!==c.label||c.idempotencyKeyId!==null;}))throw new Error('Category reconciliation failed');
  if(targetBalances.length!==userCount||targetBalances.some(b=>!onlineBalances.has(b.userId)||b.key!=='online'||b.label!=='Online'))throw new Error('Online balance reconciliation failed');
  const perUser=[];
  for(const [userId,mongo] of sourceCounts){

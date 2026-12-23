@@ -7,7 +7,7 @@ import { createTransactionRepository } from '../src/repositories/transaction.js'
 import { createUserRepository } from '../src/repositories/user.js';
 import { transactionSchema } from '../src/validationSchemas/transaction.js';
 import { dbOperation } from '../src/utilis/advanceFunctions.js';
-import { balances,transactions,categories,idempotencyKeys } from '../src/schema/postgres.js';
+import { balances,transactions,categories,idempotencyKeys,occasions,LEGACY_TRANSACTION_HASH_UNAVAILABLE } from '../src/schema/postgres.js';
 import { eq } from 'drizzle-orm';
 test('PostgreSQL repositories preserve paise, identity, ownership, replay and totals',async()=>{
  const pg=new PGlite();const database=drizzle(pg);try{
@@ -37,6 +37,27 @@ test('PostgreSQL repositories preserve paise, identity, ownership, replay and to
  const [otherCat]=await database.select().from(categories).where(eq(categories.userId,'u2'));
  const [ownerTxn]=await database.select().from(transactions).where(eq(transactions.userId,'u1'));
  await assert.rejects(database.update(transactions).set({categoryId:otherCat.id}).where(eq(transactions.id,ownerTxn.id)));
- assert.equal((await database.select().from(idempotencyKeys)).length,3);
+ const allKeys=await database.select().from(idempotencyKeys);
+ assert.equal(allKeys.length,6);
+ const ownerKey=allKeys.find(k=>k.userId==='u1'&&k.key==='key'&&k.type==='transaction');
+ const categoryKey=allKeys.find(k=>k.userId==='u1'&&k.key==='key'&&k.type==='category');
+ assert.notEqual(ownerKey.id,categoryKey.id);assert.match(ownerKey.hash,/^[a-f0-9]{64}$/);assert.match(categoryKey.hash,/^[a-f0-9]{64}$/);assert.notEqual(ownerKey.hash,categoryKey.hash);
+ const [salary]=await database.select().from(categories).where(eq(categories.id,added.transaction.categoryId));assert.equal(salary.idempotencyKeyId,categoryKey.id);
+ await repository.create({...input,idempotencyKey:'existing-category'});
+ const repeatKeys=(await database.select().from(idempotencyKeys)).filter(k=>k.key==='existing-category');
+ assert.deepEqual(repeatKeys.map(k=>k.type),['transaction']);
+ await assert.rejects(repository.create({...input,amount:0,category:'Rollback category',idempotencyKey:'rollback'}));
+ assert.equal((await database.select().from(idempotencyKeys)).filter(k=>k.key==='rollback').length,0);
+ assert.equal((await database.select().from(categories)).filter(c=>c.key==='rollback category').length,0);
+ await assert.rejects(database.insert(idempotencyKeys).values({userId:'u1',key:'null',type:'transaction',hash:null}));
+ await assert.rejects(database.insert(idempotencyKeys).values({userId:'u1',key:'bad-marker',type:'transaction',hash:'UNEXPECTED_MARKER'}));
+ await assert.rejects(database.insert(idempotencyKeys).values({userId:'u1',key:'wrong-legacy-type',type:'category',hash:LEGACY_TRANSACTION_HASH_UNAVAILABLE}));
+ await assert.rejects(database.insert(categories).values({userId:'u1',key:'wrong-type',label:'Wrong type',idempotencyKeyId:ownerKey.id}));
+ await assert.rejects(database.insert(categories).values({userId:'u2',key:'wrong-owner',label:'Wrong owner',idempotencyKeyId:categoryKey.id}));
+ const [occasionKey]=await database.insert(idempotencyKeys).values({userId:'u1',key:'key',type:'occasion',hash:'a'.repeat(64)}).returning();
+ await database.insert(occasions).values({userId:'u1',occasionName:'Trip',happenedAt:new Date(),idempotencyKeyId:occasionKey.id});
+ await assert.rejects(database.insert(occasions).values({userId:'u1',occasionName:'Wrong type',happenedAt:new Date(),idempotencyKeyId:ownerKey.id}));
+ await assert.rejects(database.insert(occasions).values({userId:'u1',occasionName:'Duplicate',happenedAt:new Date(),idempotencyKeyId:occasionKey.id}));
+ await assert.rejects(database.insert(occasions).values({userId:'u1',occasionName:'Missing key',happenedAt:new Date()}));
  }finally{await pg.close();}
 });
