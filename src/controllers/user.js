@@ -1,7 +1,6 @@
 import createHttpError from "http-errors";
 import { checkUserExistsService, createUserProfileService } from "../services/user.js";
-import { userModel } from "../schema/user.js";
-import { dbOperation } from "../utilis/advanceFunctions.js";
+import { userRepository } from "../repositories/user.js";
 import { createUserProfileSchema } from "../validationSchemas/user.js";
 import { returnResponse } from "../utilis/returnResponse.js";
 
@@ -10,7 +9,7 @@ export const checkUserExists = async (req, res, next) => {
         const userId = req.user.userId;
         const result = await checkUserExistsService(
             { userId },
-            { dbOperation, userModel }
+            { userRepository }
         );
 
         return returnResponse("User existence checked successfully", res, 200, {
@@ -36,7 +35,7 @@ export const createUserProfile = async (req, res, next) => {
                 userId,
                 name: inputValidation.data.name
             },
-            { dbOperation, userModel }
+            { userRepository }
         );
 
         if (!result.success) {
