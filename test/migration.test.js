@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
+import { version } from 'uuid';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
@@ -19,7 +20,7 @@ test('users-only import preserves IDs, creates one zero Online balance and never
  const pg=new PGlite();try{
   const database=drizzle(pg);await migrate(database,{migrationsFolder:'./drizzle'});
   const first=await migrateUsers({sourceUsers,database});
-  assert.deepEqual(first.inserted,{users:2,balances:2});assert.equal(first.postgresql.matchedUsers,2);
+  assert.deepEqual(first.inserted,{users:2,balances:2});assert.equal(first.postgresql.matchedUsers,2);assert.ok(first.perUser.every(u=>version(u.onlineBalance.id)===7));
   assert.ok(first.perUser.every(u=>u.onlineBalance.key==='online'&&u.onlineBalance.label==='Online'&&u.onlineBalance.amountPaise==='0'));
   assert.deepEqual((await database.select().from(users)).map(u=>u.id).sort(),['legacy-user',objectId.toHexString()].sort());
   assert.equal((await database.select().from(balances)).length,2);

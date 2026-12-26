@@ -1,6 +1,7 @@
 import test,{mock} from 'node:test';
 import assert from 'node:assert/strict';
 import jwt from 'jsonwebtoken';
+import { v4, v7, validate, version } from 'uuid';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
@@ -58,7 +59,7 @@ test('development HTTP API contract, access boundaries, persistence and rate lim
   const zero=await get('/api/analytics',{user:'migrated'});assert.equal(zero.status,200);assert.deepEqual(zero.body.totals,{totalIncome:0,totalExpense:0,count:0});assert.deepEqual(zero.body.categoryBreakdown,[]);
   const [online]=await database.select().from(balances).where(eq(balances.userId,'migrated'));assert.equal(online.key,'online');assert.equal(online.balance,0n);
   assert.equal((await database.select().from(idempotencyKeys)).length,0);
-  const first=await create('migrated','new-key',{amount:1234});assert.equal(first.status,201);assert.equal(first.body.transactionData.amount,1234);assert.match(first.body.transactionID,/^[a-f0-9]{24}$/);
+  const first=await create('migrated','new-key',{amount:1234});assert.equal(first.status,201);assert.equal(first.body.transactionData.amount,1234);assert.ok(validate(first.body.transactionID));assert.equal(version(first.body.transactionID),7);
   const keys=await database.select().from(idempotencyKeys).where(and(eq(idempotencyKeys.userId,'migrated'),eq(idempotencyKeys.key,'new-key')));
   assert.deepEqual(keys.map(k=>k.type).sort(),['category','transaction']);assert.ok(keys.every(k=>/^[a-f0-9]{64}$/.test(k.hash)));
   const replay=await create('migrated','new-key',{amount:1234});assert.equal(replay.status,200);assert.equal(replay.headers.get('idempotency-replay'),'true');assert.equal(replay.body.transactionID,first.body.transactionID);
@@ -103,7 +104,11 @@ test('development HTTP API contract, access boundaries, persistence and rate lim
   assert.equal((await patch('/api/transactions/'+id,{user:'bob',body:{amount:1}})).status,403);
   assert.equal((await del('/api/transactions/'+id,{user:'bob'})).status,403);
   assert.equal((await patch('/api/transactions/not-an-id',{user:'alice',body:{amount:1}})).status,400);
-  assert.equal((await del('/api/transactions/'+'f'.repeat(24),{user:'alice'})).status,404);
+  for(const invalidId of ['f'.repeat(24),v4(),v7().replace(/^(........-....-....-)./,'$1c')]){
+   assert.equal((await patch('/api/transactions/'+invalidId,{user:'alice',body:{amount:100}})).status,400);
+   assert.equal((await del('/api/transactions/'+invalidId,{user:'alice'})).status,400);
+  }
+  const missing=v7();assert.equal((await del('/api/transactions/'+missing,{user:'alice'})).status,404);assert.equal((await patch('/api/transactions/'+missing,{user:'alice',body:{amount:100}})).status,404);
   assert.equal((await patch('/api/transactions/'+id,{user:'alice',body:{}})).status,400);
   assert.equal((await patch('/api/transactions/'+id,{user:'alice',body:{amount:-1}})).status,400);
   const edit=await patch('/api/transactions/'+id,{user:'alice',body:{amount:234,category:'FOOD',description:'Edited'}});assert.equal(edit.status,200);assert.equal(edit.body.transactionData.amount,234);

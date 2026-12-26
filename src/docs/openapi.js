@@ -13,7 +13,7 @@ const errorResponses={
  500:response('Unexpected server/database failure',ref('Error'))
 };
 const moneyHeader={name:'X-Vaultex-Money-Unit',in:'header',required:true,description:'Required on every monetary endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED before persistence.',schema:{type:'string',enum:['paise']}};
-const transactionPath={name:'transactionId',in:'path',required:true,schema:{type:'string',pattern:'^[0-9a-fA-F]{24}$'},description:'Transaction ID (24 hexadecimal characters).'};
+const transactionPath={name:'transactionId',in:'path',required:true,schema:{type:'string',format:'uuid',pattern:'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'},description:'RFC UUIDv7 transaction ID; old ObjectId and UUIDv4 values are rejected.'};
 const idempotencyHeader={name:'X-Idempotency-Key',in:'header',required:true,schema:{type:'string',minLength:1,maxLength:255},description:'Reuse the exact key and validated data when retrying. Per user and operation type.'};
 const moneyResponse=(description,schema,extraHeaders={})=>({...response(description,schema),headers:{'X-Vaultex-Money-Unit':{schema:{type:'string',enum:['paise']}},...extraHeaders}});
 const moneyOperation=({summary,tags=['Transactions'],parameters=[],requestBody,responses,description})=>({summary,tags,security:[{cookieAuth:[]}],parameters:[moneyHeader,...parameters],...(description?{description}:{}),...(requestBody?{requestBody:{required:true,content:json(requestBody)}}:{}),responses:{...errorResponses,...responses}});
@@ -21,7 +21,7 @@ const amount={type:'integer',format:'int64',minimum:1,maximum:100000000000,examp
 const category={type:'string',minLength:1,maxLength:50,example:'Food'};
 const description={type:'string',maxLength:500,nullable:true};
 const txnPayload={type:'object',required:['amount','type','date','category'],properties:{amount,type:{type:'string',enum:['income','expense']},date:{type:'string',format:'date-time',description:'Not later than today'},category,description}};
-const txnResult=envelope({transactionID:{type:'string'},transactionData:ref('Transaction')});
+const txnResult=envelope({transactionID:{type:'string',format:'uuid'},transactionData:ref('Transaction')});
 const moneyNum={type:'integer',format:'int64',description:'Integer paise, safe JSON number'};
 export const openApiDocument={
  openapi:'3.0.3',info:{title:'Vaultex API',version:'1.0.0',description:'Development-only reference. Authentication uses the external auth service cookie; amounts are integer paise.'},
@@ -44,6 +44,6 @@ export const openApiDocument={
  components:{securitySchemes:{cookieAuth:{type:'apiKey',in:'cookie',name:'token',description:'HttpOnly RS256 token set by external auth service; log in separately. Development bypass only when server is explicitly configured.'}},schemas:{
   Error:{type:'object',properties:{message:{type:'string'},error:{type:'string'},code:{type:'string',example:'MONEY_UNIT_UPDATE_REQUIRED'},errStack:{type:'string'},success:{type:'boolean'}}},
   User:{type:'object',properties:{_id:{type:'string'},name:{type:'string'},role:{type:'string'},plan:{type:'string'},createdAt:{type:'string',format:'date-time'},updatedAt:{type:'string',format:'date-time'}}},
-  Transaction:{type:'object',properties:{_id:{type:'string'},userId:{type:'string'},balanceId:{type:'string',format:'uuid'},balance:{type:'string',example:'Online'},categoryId:{type:'string',format:'uuid'},category,amount:moneyNum,type:{type:'string',enum:['income','expense']},date:{type:'string',format:'date-time'},description,idempotencyKey:{type:'string'},deletedAt:{type:'string',format:'date-time',nullable:true},createdAt:{type:'string',format:'date-time'},updatedAt:{type:'string',format:'date-time'}}}
+  Transaction:{type:'object',properties:{_id:{type:'string',format:'uuid'},userId:{type:'string'},balanceId:{type:'string',format:'uuid'},balance:{type:'string',example:'Online'},categoryId:{type:'string',format:'uuid'},category,amount:moneyNum,type:{type:'string',enum:['income','expense']},date:{type:'string',format:'date-time'},description,idempotencyKey:{type:'string'},deletedAt:{type:'string',format:'date-time',nullable:true},createdAt:{type:'string',format:'date-time'},updatedAt:{type:'string',format:'date-time'}}}
  }}
 };

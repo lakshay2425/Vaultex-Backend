@@ -1,6 +1,6 @@
 # Vaultex — API Contract (v1, PostgreSQL branch)
 
-**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions and /analytics request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs retain the existing 24-hex shape. The migration imports users only, not transactions.
+**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions and /analytics request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
 
 Use this document to build and integrate a React frontend against the evolved backend.
 
@@ -43,7 +43,7 @@ Authentication is handled by an **external auth service**. This backend only ver
 | Algorithm | `RS256` |
 | Issuer | `auth-service` |
 | JWKS | `https://authentication.lakshaymahajan.com/.well-known/jwks.json` |
-| Identity claim | `sub` — opaque string from the auth service (not a 24-hex transaction ID) |
+| Identity claim | `sub` — opaque string from the auth service (not a generated transaction UUID) |
 | Extra claim | `userInfo.userEmail` |
 | Mapped to request | `req.user = { userId: sub, email: userInfo.userEmail }` |
 
@@ -156,9 +156,9 @@ Built by `returnResponse`. Fields from the handler are merged at the **top level
 
 There is **no** `success: false` field on error responses from the global handler.
 
-### Exception: invalid ObjectId on PATCH/DELETE
+### Exception: invalid UUIDv7 transaction ID on PATCH/DELETE
 
-`validateObjectId` returns a different shape (not the global handler):
+`validateTransactionId` returns a different shape (not the global handler):
 
 ```json
 {
@@ -383,7 +383,7 @@ All transaction endpoints are scoped to the authenticated user. Transactions ret
 
 ```json
 {
-  "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "amount": 1500,
   "type": "income",
   "date": "2024-01-15T00:00:00.000Z",
@@ -439,7 +439,7 @@ GET /api/transactions?type=income&category=Salary
   "message": "Transactions fetched successfully",
   "transactions": [
     {
-      "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+      "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
       "amount": 1500,
       "type": "income",
       "date": "2024-01-15T00:00:00.000Z",
@@ -519,9 +519,9 @@ Create a transaction. **Idempotent.**
 {
   "success": true,
   "message": "Transaction created successfully",
-  "transactionID": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "transactionData": {
-    "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+    "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
     "amount": 1500,
     "type": "income",
     "date": "2024-01-15T00:00:00.000Z",
@@ -554,7 +554,7 @@ Idempotency-Replay: true
 {
   "success": true,
   "message": "This transaction has already been processed",
-  "transactionID": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "transactionData": { }
 }
 ```
@@ -600,7 +600,7 @@ Update a transaction owned by the authenticated user.
 
 | Param | Type | Required | Rules |
 |---|---|---|---|
-| `transactionId` | 24-hex transaction ID string | Yes | Valid ObjectId format |
+| `transactionId` | UUIDv7 transaction ID string | Yes | Valid UUIDv7 format |
 
 #### Request body
 
@@ -628,9 +628,9 @@ All fields optional, but **at least one mutable field** must be present after va
 {
   "success": true,
   "message": "Transaction updated successfully",
-  "transactionID": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "transactionData": {
-    "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+    "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
     "amount": 2000,
     "type": "income",
     "date": "2024-01-15T00:00:00.000Z",
@@ -649,8 +649,8 @@ All fields optional, but **at least one mutable field** must be present after va
 
 | Status | Body | When | Frontend action |
 |---|---|---|---|
-| `400` | `{ "error": "Invalid Input" }` | `transactionId` not a valid ObjectId | Fix route param / navigation |
-| `400` | `{ "message": "Missing objectId", "errStack": "" }` | Param missing | Should not happen via normal routing |
+| `400` | `{ "error": "Invalid Input" }` | `transactionId` not a valid UUIDv7 | Fix route param / navigation |
+| `400` | `{ "message": "Missing transaction ID", "errStack": "" }` | Param missing | Should not happen via normal routing |
 | `400` | `{ "message": "Invalid data", "errStack": "" }` | Body fails Zod (incl. sending `type`/`date`) | Fix form |
 | `400` | `{ "message": "No valid fields provided for update", "errStack": "" }` | Empty / no allowed fields | Require at least one editable field |
 | `400` / `401` | Auth errors | Cookie issues | Login |
@@ -678,7 +678,7 @@ Soft-delete a transaction (`deletedAt` set to now). Never hard-deletes.
 
 | Param | Type | Required |
 |---|---|---|
-| `transactionId` | 24-hex transaction ID string | Yes |
+| `transactionId` | UUIDv7 transaction ID string | Yes |
 
 #### Success `200`
 
@@ -695,8 +695,8 @@ No transaction payload is returned.
 
 | Status | Body | When | Frontend action |
 |---|---|---|---|
-| `400` | `{ "error": "Invalid Input" }` | Invalid ObjectId | Fix param |
-| `400` | `{ "message": "Missing objectId", "errStack": "" }` | Missing param | Should not happen |
+| `400` | `{ "error": "Invalid Input" }` | Invalid UUIDv7 transaction ID | Fix param |
+| `400` | `{ "message": "Missing transaction ID", "errStack": "" }` | Missing param | Should not happen |
 | `400` | `{ "message": "This transaction has already been deleted", "errStack": "" }` | Already soft-deleted | Treat as deleted; refresh list |
 | `400` / `401` | Auth errors | Cookie issues | Login |
 | `403` | Not owner | Forbidden | Refresh list |

@@ -225,7 +225,7 @@ Behaviour:
 4. **Force cache rebuild:** `delete balanceCache[userId]` then `ensureBalanceCache(userId)` — do not loop `updateCacheBalance` per row.
 5. Return `{ deletedCount, balance }`; `deletedCount: 0` is still `200` (idempotent).
 
-Route **must** be registered before `DELETE /:transactionId` so `"lab"` is not parsed as an ObjectId.
+Route **must** be registered before `DELETE /:transactionId` so `"lab"` is not parsed as a transaction ID (historically ObjectId; PostgreSQL branch uses UUIDv7).
 
 ### Rationale
 

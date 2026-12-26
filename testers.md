@@ -38,7 +38,7 @@ The HTTP suite uses the real Express app, router, auth middleware, controllers, 
 | T09 | Users-only migrated profile; first new transaction, same-key replay, changed-payload conflict, rerun | Existing profile and zero totals/list; 201 with real scoped hashes, 200 same ID replay, 409 mismatch; rerun preserves balance and ledger |
 | T10 | List and category/type filtering | Active owner records only, case-normalized filter; invalid type 400 |
 | T11 | PATCH/DELETE another user's transaction | 403, unaffected |
-| T12 | Malformed ID, nonexistent ID, empty or invalid update | 400/404 |
+| T12 | Malformed/24-hex/UUIDv4/wrong-variant ID, valid but nonexistent UUIDv7, empty or invalid update | 400/404 |
 | T13 | Edit amount/category/description | 200; correct paise and balance |
 | T14 | Analytics, cross-user separation | Correct totals, categories and counts |
 | T15 | Soft-delete then repeated delete/edit | 200 then 400, ledger unchanged; excluded from list/analytics |
@@ -49,7 +49,7 @@ The HTTP suite uses the real Express app, router, auth middleware, controllers, 
 
 ## Database-level coverage
 
-See `test/repositories.test.js` and `test/migration.test.js`: BIGINT paise, exact rupee conversion, ownership and operation-type FKs, valid SHA-256 hash constraint and placeholder rejection, normalized categories, Online balance reconciliation, users-only import, idempotent reruns that preserve existing activity, rejected corrupted source, failed transaction rollback, deleted-record exclusions.
+See `test/repositories.test.js`, `test/migration.test.js`, `test/schema.test.js` and `test/transaction-id.test.js`: generated UUIDv7 IDs for all eight non-user tables, typed FKs, database ID checks, shared timestamps and route ID validation; BIGINT paise, exact rupee conversion, ownership and operation-type FKs, valid SHA-256 hash constraint and placeholder rejection, normalized categories, Online balance reconciliation, users-only import, idempotent reruns that preserve existing activity, rejected corrupted source, failed transaction rollback, deleted-record exclusions.
 
 ## Additional manual or future validation
 

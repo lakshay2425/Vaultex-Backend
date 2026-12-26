@@ -7,6 +7,7 @@ Backend for recording and reviewing income and expenses. Authentication uses an 
 This branch uses Express 5, PostgreSQL, Drizzle ORM and Zod. Repository methods own database calls; services map results and controllers handle HTTP.
 
 - Integer paise via BIGINT, exact arithmetic, safe JSON values. Monetary endpoints require the paise version header; see API.md. ₹12.34 = 1234 paise.
+- UUIDv7 primary keys for all non-user tables; auth subject stays opaque text. Shared timestamp columns and one schema file per table.
 - Scoped idempotency (user + key + request hash); row-lock protected balance and transaction writes.
 - Soft deletion; user ownership and relational constraints.
 - Default Online balance and per-user normalized category mapping preserve the existing endpoint surface. Other whiteboard tables are schema foundations only.
