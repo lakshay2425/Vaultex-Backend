@@ -898,3 +898,5 @@ Use this when wiring the client so nothing is missed.
 
 ### Idempotency keys and related resources
 All idempotency keys have a real SHA-256 hash. No historical keys are migrated. New transaction and category rows can share a client request key but are isolated by operation type and hash; an already-existing category creates no additional idempotency record. Category created through PATCH (which has no request key) retains a nullable reference.
+
+Development Swagger UI is available at `/api-docs/`, OpenAPI JSON at `/api-docs/openapi.json`; both are disabled outside development. Automated API test inventory: [testers.md](testers.md).
