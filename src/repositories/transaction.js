@@ -1,4 +1,4 @@
-import { randomBytes, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { and, eq, isNull, inArray, desc, sql } from 'drizzle-orm';
 import { db } from '../config/postgres.js';
 import { users, balances, categories, transactions, idempotencyKeys } from '../schema/postgres.js';
@@ -50,7 +50,7 @@ export const createTransactionRepository=({database,runDbOperation})=>({
   if(input.type==='expense'&&b.balance<amount)return {errorType:400,message:'Insufficient balance for this expense transaction'};
   const categoryId=await getCategory(tx,input.userId,input.category,input.idempotencyKey);
   const [key]=await tx.insert(idempotencyKeys).values({userId:input.userId,key:input.idempotencyKey,type:"transaction",hash}).returning();
-  const [row]=await tx.insert(transactions).values({id:randomBytes(12).toString('hex'),userId:input.userId,balanceId:b.id,categoryId,idempotencyKeyId:key.id,amount,type:input.type,date:input.date,description:input.description}).returning();
+  const [row]=await tx.insert(transactions).values({userId:input.userId,balanceId:b.id,categoryId,idempotencyKeyId:key.id,amount,type:input.type,date:input.date,description:input.description}).returning();
   await adjustBalance(tx,b.id,sign(amount,input.type));
   const [r]=await selectRows(tx).where(eq(transactions.id,row.id));return {transaction:view(r),replay:false};
  }),'Failed to record the transaction'),

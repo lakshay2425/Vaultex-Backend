@@ -27,6 +27,7 @@
     "jwks-rsa": "^4.1.0",
     "mongodb": "^8.0.0",
     "pg": "^8.23.1",
+    "uuid": "13.0.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {

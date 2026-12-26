@@ -1,5 +1,5 @@
 {
-  "id": "d3064cbe-30ea-4178-bcdc-b83809904fdc",
+  "id": "d248d5ef-6c2c-4745-b753-c6eae2fc542b",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -12,8 +12,21 @@
           "name": "id",
           "type": "uuid",
           "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
           "notNull": true,
-          "default": "gen_random_uuid()"
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "user_id": {
           "name": "user_id",
@@ -77,7 +90,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "balance_id_uuidv7": {
+          "name": "balance_id_uuidv7",
+          "value": "\n    substring(\"balances\".\"id\"::text, 15, 1) = '7'\n    AND substring(\"balances\".\"id\"::text, 20, 1) IN ('8','9','a','b')\n"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.categories": {
@@ -88,8 +106,21 @@
           "name": "id",
           "type": "uuid",
           "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
           "notNull": true,
-          "default": "gen_random_uuid()"
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "user_id": {
           "name": "user_id",
@@ -109,18 +140,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "idempotency_key_id": {
+          "name": "idempotency_key_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "idempotency_type": {
           "name": "idempotency_type",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "default": "'category'"
-        },
-        "idempotency_key_id": {
-          "name": "idempotency_key_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -187,6 +218,10 @@
         "category_idempotency_type": {
           "name": "category_idempotency_type",
           "value": "\"categories\".\"idempotency_type\" = 'category'"
+        },
+        "category_id_uuidv7": {
+          "name": "category_id_uuidv7",
+          "value": "\n    substring(\"categories\".\"id\"::text, 15, 1) = '7'\n    AND substring(\"categories\".\"id\"::text, 20, 1) IN ('8','9','a','b')\n"
         }
       },
       "isRLSEnabled": false
@@ -199,8 +234,21 @@
           "name": "id",
           "type": "uuid",
           "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
           "notNull": true,
-          "default": "gen_random_uuid()"
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "user_id": {
           "name": "user_id",
@@ -269,6 +317,10 @@
         "idem_hash_valid": {
           "name": "idem_hash_valid",
           "value": "\"idempotency_keys\".\"hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "idem_id_uuidv7": {
+          "name": "idem_id_uuidv7",
+          "value": "\n    substring(\"idempotency_keys\".\"id\"::text, 15, 1) = '7'\n    AND substring(\"idempotency_keys\".\"id\"::text, 20, 1) IN ('8','9','a','b')\n"
         }
       },
       "isRLSEnabled": false
@@ -281,8 +333,21 @@
           "name": "id",
           "type": "uuid",
           "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
           "notNull": true,
-          "default": "gen_random_uuid()"
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "user_id": {
           "name": "user_id",
@@ -298,7 +363,7 @@
         },
         "transaction_id": {
           "name": "transaction_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         }
@@ -348,7 +413,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "occasion_entry_id_uuidv7": {
+          "name": "occasion_entry_id_uuidv7",
+          "value": "\n    substring(\"occasion_entries\".\"id\"::text, 15, 1) = '7'\n    AND substring(\"occasion_entries\".\"id\"::text, 20, 1) IN ('8','9','a','b')\n"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.occasions": {
@@ -359,8 +429,21 @@
           "name": "id",
           "type": "uuid",
           "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
           "notNull": true,
-          "default": "gen_random_uuid()"
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "user_id": {
           "name": "user_id",
@@ -386,18 +469,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "idempotency_key_id": {
+          "name": "idempotency_key_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "idempotency_type": {
           "name": "idempotency_type",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "default": "'occasion'"
-        },
-        "idempotency_key_id": {
-          "name": "idempotency_key_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
         }
       },
       "indexes": {
@@ -478,6 +561,10 @@
         "occasion_idempotency_type": {
           "name": "occasion_idempotency_type",
           "value": "\"occasions\".\"idempotency_type\" = 'occasion'"
+        },
+        "occasion_id_uuidv7": {
+          "name": "occasion_id_uuidv7",
+          "value": "\n    substring(\"occasions\".\"id\"::text, 15, 1) = '7'\n    AND substring(\"occasions\".\"id\"::text, 20, 1) IN ('8','9','a','b')\n"
         }
       },
       "isRLSEnabled": false
@@ -490,12 +577,25 @@
           "name": "id",
           "type": "uuid",
           "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
           "notNull": true,
-          "default": "gen_random_uuid()"
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "transaction_id": {
           "name": "transaction_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
@@ -551,6 +651,10 @@
         "reimbursement_positive": {
           "name": "reimbursement_positive",
           "value": "\"reimbursements\".\"amount\" > 0"
+        },
+        "reimbursement_id_uuidv7": {
+          "name": "reimbursement_id_uuidv7",
+          "value": "\n    substring(\"reimbursements\".\"id\"::text, 15, 1) = '7'\n    AND substring(\"reimbursements\".\"id\"::text, 20, 1) IN ('8','9','a','b')\n"
         }
       },
       "isRLSEnabled": false
@@ -563,8 +667,21 @@
           "name": "id",
           "type": "uuid",
           "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
           "notNull": true,
-          "default": "gen_random_uuid()"
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "user_id": {
           "name": "user_id",
@@ -668,6 +785,10 @@
         "suggested_amount_nonnegative": {
           "name": "suggested_amount_nonnegative",
           "value": "\"suggested_transactions\".\"default_amount\" >= 0"
+        },
+        "suggested_id_uuidv7": {
+          "name": "suggested_id_uuidv7",
+          "value": "\n    substring(\"suggested_transactions\".\"id\"::text, 15, 1) = '7'\n    AND substring(\"suggested_transactions\".\"id\"::text, 20, 1) IN ('8','9','a','b')\n"
         }
       },
       "isRLSEnabled": false
@@ -678,9 +799,23 @@
       "columns": {
         "id": {
           "name": "id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": true,
           "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         },
         "user_id": {
           "name": "user_id",
@@ -705,6 +840,13 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "idempotency_type": {
+          "name": "idempotency_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'transaction'"
         },
         "amount": {
           "name": "amount",
@@ -736,27 +878,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "idempotency_type": {
-          "name": "idempotency_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'transaction'"
         }
       },
       "indexes": {
@@ -912,13 +1033,17 @@
       },
       "policies": {},
       "checkConstraints": {
+        "txn_idempotency_type": {
+          "name": "txn_idempotency_type",
+          "value": "\"transactions\".\"idempotency_type\" = 'transaction'"
+        },
         "transaction_positive_amount": {
           "name": "transaction_positive_amount",
           "value": "\"transactions\".\"amount\" > 0"
         },
-        "txn_idempotency_type": {
-          "name": "txn_idempotency_type",
-          "value": "\"transactions\".\"idempotency_type\" = 'transaction'"
+        "transaction_id_uuidv7": {
+          "name": "transaction_id_uuidv7",
+          "value": "\n    substring(\"transactions\".\"id\"::text, 15, 1) = '7'\n    AND substring(\"transactions\".\"id\"::text, 20, 1) IN ('8','9','a','b')\n"
         }
       },
       "isRLSEnabled": false
