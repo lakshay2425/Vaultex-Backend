@@ -1,6 +1,6 @@
 # Vaultex — API Contract (v1, PostgreSQL branch)
 
-**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions and /analytics request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Existing transaction IDs retain 24-hex shape to support the future data migration.
+**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions and /analytics request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs retain the existing 24-hex shape. The migration imports users only, not transactions.
 
 Use this document to build and integrate a React frontend against the evolved backend.
 
@@ -377,7 +377,7 @@ Every created profile includes `name` (validated at the API layer and required i
 
 ## 7. Transactions
 
-All transaction endpoints are scoped to the authenticated user. Transactions return balanceId, balance (Online), categoryId and normalized category label. Category filters use lowercase trimmed keys. New and migrated transactions link to the user’s Online balance by default. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
+All transaction endpoints are scoped to the authenticated user. Transactions return balanceId, balance (Online), categoryId and normalized category label. Category filters use lowercase trimmed keys. New transactions link to the user’s Online balance by default. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
 
 ### Transaction object shape
 
@@ -897,4 +897,4 @@ Use this when wiring the client so nothing is missed.
 - Webhooks
 
 ### Idempotency keys and related resources
-For migrated transaction records with unavailable payload hash, the service returns 409 with code `LEGACY_IDEMPOTENCY_KEY`. Do not retry with a new key until the existing transaction is reconciled. New transaction and category rows can share a client request key but are isolated by operation type and hash; an already-existing category creates no additional idempotency record. Category created through PATCH (which has no request key) retains a nullable reference.
+All idempotency keys have a real SHA-256 hash. No historical keys are migrated. New transaction and category rows can share a client request key but are isolated by operation type and hash; an already-existing category creates no additional idempotency record. Category created through PATCH (which has no request key) retains a nullable reference.

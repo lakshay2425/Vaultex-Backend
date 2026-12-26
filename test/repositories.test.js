@@ -7,7 +7,7 @@ import { createTransactionRepository } from '../src/repositories/transaction.js'
 import { createUserRepository } from '../src/repositories/user.js';
 import { transactionSchema } from '../src/validationSchemas/transaction.js';
 import { dbOperation } from '../src/utilis/advanceFunctions.js';
-import { balances,transactions,categories,idempotencyKeys,occasions,LEGACY_TRANSACTION_HASH_UNAVAILABLE } from '../src/schema/postgres.js';
+import { balances,transactions,categories,idempotencyKeys,occasions } from '../src/schema/postgres.js';
 import { eq } from 'drizzle-orm';
 test('PostgreSQL repositories preserve paise, identity, ownership, replay and totals',async()=>{
  const pg=new PGlite();const database=drizzle(pg);try{
@@ -29,7 +29,7 @@ test('PostgreSQL repositories preserve paise, identity, ownership, replay and to
  assert.equal((await repository.create({...input,type:'expense',amount:2000,idempotencyKey:'too-high'})).errorType,400);
  assert.equal(await repository.updateForUser({transactionId:expense.transaction._id,userId:'u2',updateData:{amount:200}}),null);
  await repository.updateForUser({transactionId:expense.transaction._id,userId:'u1',updateData:{amount:200}});
- assert.equal((await repository.getAnalytics({userId:'u1'}))[0].totals[0].totalExpense,200);
+ const analytics=(await repository.getAnalytics({userId:'u1'}))[0];assert.equal(analytics.totals[0].totalExpense,200);assert.deepEqual(analytics.categoryBreakdown,[{_id:'Salary',netBalance:1234},{_id:'Food',netBalance:-200}]);
  assert.equal(await repository.softDeleteForUser({transactionId:expense.transaction._id,userId:'u1',deletedAt:new Date()}),true);
  assert.equal(await repository.softDeleteForUser({transactionId:expense.transaction._id,userId:'u1',deletedAt:new Date()}),false);
  assert.equal((await repository.findForUser({userId:'u1'})).length,1);
@@ -51,7 +51,7 @@ test('PostgreSQL repositories preserve paise, identity, ownership, replay and to
  assert.equal((await database.select().from(categories)).filter(c=>c.key==='rollback category').length,0);
  await assert.rejects(database.insert(idempotencyKeys).values({userId:'u1',key:'null',type:'transaction',hash:null}));
  await assert.rejects(database.insert(idempotencyKeys).values({userId:'u1',key:'bad-marker',type:'transaction',hash:'UNEXPECTED_MARKER'}));
- await assert.rejects(database.insert(idempotencyKeys).values({userId:'u1',key:'wrong-legacy-type',type:'category',hash:LEGACY_TRANSACTION_HASH_UNAVAILABLE}));
+ await assert.rejects(database.insert(idempotencyKeys).values({userId:'u1',key:'legacy-marker-rejected',type:'transaction',hash:'LEGACY_TRANSACTION_HASH_UNAVAILABLE'}));
  await assert.rejects(database.insert(categories).values({userId:'u1',key:'wrong-type',label:'Wrong type',idempotencyKeyId:ownerKey.id}));
  await assert.rejects(database.insert(categories).values({userId:'u2',key:'wrong-owner',label:'Wrong owner',idempotencyKeyId:categoryKey.id}));
  const [occasionKey]=await database.insert(idempotencyKeys).values({userId:'u1',key:'key',type:'occasion',hash:'a'.repeat(64)}).returning();
