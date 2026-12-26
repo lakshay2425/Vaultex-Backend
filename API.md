@@ -1,4 +1,6 @@
-# Vaultex — API Contract (v1)
+# Vaultex — API Contract (v1, PostgreSQL branch)
+
+**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions and /analytics request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
 
 Use this document to build and integrate a React frontend against the evolved backend.
 
@@ -41,7 +43,7 @@ Authentication is handled by an **external auth service**. This backend only ver
 | Algorithm | `RS256` |
 | Issuer | `auth-service` |
 | JWKS | `https://authentication.lakshaymahajan.com/.well-known/jwks.json` |
-| Identity claim | `sub` — opaque string from the auth service (not a MongoDB ObjectId) |
+| Identity claim | `sub` — opaque string from the auth service (not a generated transaction UUID) |
 | Extra claim | `userInfo.userEmail` |
 | Mapped to request | `req.user = { userId: sub, email: userInfo.userEmail }` |
 
@@ -154,9 +156,9 @@ Built by `returnResponse`. Fields from the handler are merged at the **top level
 
 There is **no** `success: false` field on error responses from the global handler.
 
-### Exception: invalid ObjectId on PATCH/DELETE
+### Exception: invalid UUIDv7 transaction ID on PATCH/DELETE
 
-`validateObjectId` returns a different shape (not the global handler):
+`validateTransactionId` returns a different shape (not the global handler):
 
 ```json
 {
@@ -207,7 +209,7 @@ Applies to **POST /transactions**, **PATCH /transactions/:id**, **DELETE /transa
 The server acquires the lock atomically at middleware entry (`acquireUserLock`):
 
 - If the user's cache status is already `processing` and the incoming write is a **different** operation / idempotency key → reject with `409`.
-- If `POST /transactions` arrives with the **same** `X-Idempotency-Key` as the in-flight create → allow through (same-key pass-through). Idempotency lookup / unique-index race in the create path returns `200` + `Idempotency-Replay: true`. Pass-through requests do not own or release the lock.
+- If `POST /transactions` arrives with the **same** `X-Idempotency-Key` as the in-flight create → allow through (same-key pass-through with validated payload hash comparison). Idempotency lookup / unique-index race in the create path returns `200` + `Idempotency-Replay: true`. Pass-through requests do not own or release the lock.
 - Otherwise status is set to `processing` (and `processingIdempotencyKey` is stored for creates) and released when the owner's HTTP response finishes (`res.finish`) or the connection closes (`res.close`).
 
 ```json
@@ -247,7 +249,8 @@ Unauthenticated. Not under `/api`.
 
 ```json
 {
-  "message": "Ok"
+  "message": "Ok",
+  "moneyUnit": "paise"
 }
 ```
 
@@ -374,13 +377,13 @@ Every created profile includes `name` (validated at the API layer and required i
 
 ## 7. Transactions
 
-All transaction endpoints are scoped to the authenticated user. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
+All transaction endpoints are scoped to the authenticated user. Transactions return balanceId, balance (Online), categoryId and normalized category label. Category filters use lowercase trimmed keys. New transactions link to the user’s Online balance by default. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
 
 ### Transaction object shape
 
 ```json
 {
-  "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "amount": 1500,
   "type": "income",
   "date": "2024-01-15T00:00:00.000Z",
@@ -399,7 +402,7 @@ All transaction endpoints are scoped to the authenticated user. Soft-deleted row
 | `type` | `"income"` \| `"expense"` — immutable after create |
 | `date` | Immutable after create |
 | `deletedAt` | `null` when active; ISO date when soft-deleted |
-| `idempotencyKey` | Set only on create; unique across all transactions |
+| `idempotencyKey` | Set only on create; unique per user and operation type (transaction); reuse with different validated payload returns 409 |
 
 ---
 
@@ -436,7 +439,7 @@ GET /api/transactions?type=income&category=Salary
   "message": "Transactions fetched successfully",
   "transactions": [
     {
-      "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+      "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
       "amount": 1500,
       "type": "income",
       "date": "2024-01-15T00:00:00.000Z",
@@ -504,7 +507,7 @@ Create a transaction. **Idempotent.**
 
 | Field | Type | Required | Rules |
 |---|---|---|---|
-| `amount` | `number` | Yes | `> 0`, max `1000000000`. Coerced from string if needed (e.g. `"12"` → `12`) |
+| `amount` | `number` | Yes | Positive integer paise, max `100000000000`; strings and fractional paise rejected |
 | `type` | `string` | Yes | `"income"` or `"expense"` only |
 | `date` | ISO date string | Yes | Coerced to `Date`; **cannot be in the future** |
 | `category` | `string` | Yes | Trimmed, 1–50 chars |
@@ -516,9 +519,9 @@ Create a transaction. **Idempotent.**
 {
   "success": true,
   "message": "Transaction created successfully",
-  "transactionID": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "transactionData": {
-    "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+    "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
     "amount": 1500,
     "type": "income",
     "date": "2024-01-15T00:00:00.000Z",
@@ -551,7 +554,7 @@ Idempotency-Replay: true
 {
   "success": true,
   "message": "This transaction has already been processed",
-  "transactionID": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "transactionData": { }
 }
 ```
@@ -597,7 +600,7 @@ Update a transaction owned by the authenticated user.
 
 | Param | Type | Required | Rules |
 |---|---|---|---|
-| `transactionId` | MongoDB ObjectId string | Yes | Valid ObjectId format |
+| `transactionId` | UUIDv7 transaction ID string | Yes | Valid UUIDv7 format |
 
 #### Request body
 
@@ -613,7 +616,7 @@ All fields optional, but **at least one mutable field** must be present after va
 
 | Field | Mutable | Rules |
 |---|---|---|
-| `amount` | Yes | Same as create: `> 0`, max `1000000000` |
+| `amount` | Yes | Same as create: `> 0`, max `100000000000` |
 | `category` | Yes | Trimmed, 1–50 chars |
 | `description` | Yes | Optional field. When provided: trimmed, 1–500 chars. Omit / `null` / `""` are ignored (no update) |
 | `type` | **No** | Rejected by schema → `400 Invalid data` |
@@ -625,9 +628,9 @@ All fields optional, but **at least one mutable field** must be present after va
 {
   "success": true,
   "message": "Transaction updated successfully",
-  "transactionID": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "transactionData": {
-    "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+    "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
     "amount": 2000,
     "type": "income",
     "date": "2024-01-15T00:00:00.000Z",
@@ -646,8 +649,8 @@ All fields optional, but **at least one mutable field** must be present after va
 
 | Status | Body | When | Frontend action |
 |---|---|---|---|
-| `400` | `{ "error": "Invalid Input" }` | `transactionId` not a valid ObjectId | Fix route param / navigation |
-| `400` | `{ "message": "Missing objectId", "errStack": "" }` | Param missing | Should not happen via normal routing |
+| `400` | `{ "error": "Invalid Input" }` | `transactionId` not a valid UUIDv7 | Fix route param / navigation |
+| `400` | `{ "message": "Missing transaction ID", "errStack": "" }` | Param missing | Should not happen via normal routing |
 | `400` | `{ "message": "Invalid data", "errStack": "" }` | Body fails Zod (incl. sending `type`/`date`) | Fix form |
 | `400` | `{ "message": "No valid fields provided for update", "errStack": "" }` | Empty / no allowed fields | Require at least one editable field |
 | `400` / `401` | Auth errors | Cookie issues | Login |
@@ -675,7 +678,7 @@ Soft-delete a transaction (`deletedAt` set to now). Never hard-deletes.
 
 | Param | Type | Required |
 |---|---|---|
-| `transactionId` | MongoDB ObjectId string | Yes |
+| `transactionId` | UUIDv7 transaction ID string | Yes |
 
 #### Success `200`
 
@@ -692,8 +695,8 @@ No transaction payload is returned.
 
 | Status | Body | When | Frontend action |
 |---|---|---|---|
-| `400` | `{ "error": "Invalid Input" }` | Invalid ObjectId | Fix param |
-| `400` | `{ "message": "Missing objectId", "errStack": "" }` | Missing param | Should not happen |
+| `400` | `{ "error": "Invalid Input" }` | Invalid UUIDv7 transaction ID | Fix param |
+| `400` | `{ "message": "Missing transaction ID", "errStack": "" }` | Missing param | Should not happen |
 | `400` | `{ "message": "This transaction has already been deleted", "errStack": "" }` | Already soft-deleted | Treat as deleted; refresh list |
 | `400` / `401` | Auth errors | Cookie issues | Login |
 | `403` | Not owner | Forbidden | Refresh list |
@@ -892,3 +895,6 @@ Use this when wiring the client so nothing is missed.
 - Pagination / sorting params beyond default date desc
 - File uploads
 - Webhooks
+
+### Idempotency keys and related resources
+All idempotency keys have a real SHA-256 hash. No historical keys are migrated. New transaction and category rows can share a client request key but are isolated by operation type and hash; an already-existing category creates no additional idempotency record. Category created through PATCH (which has no request key) retains a nullable reference.

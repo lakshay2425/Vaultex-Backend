@@ -37,34 +37,3 @@ export function releaseUserLock(userId, balanceCache) {
     }
 }
 
-export const ensureBalanceCache = async (userId, balanceCache, transactionRepository) => {
-    if (balanceCache[userId]?.balance !== undefined) {
-        return balanceCache[userId];
-    }
-
-    const userBalance = await transactionRepository.getBalanceTotals(userId);
-    const income = userBalance.find(b => b._id === "income")?.totalAmount ?? 0;
-    const expense = userBalance.find(b => b._id === "expense")?.totalAmount ?? 0;
-
-    const existing = balanceCache[userId];
-    balanceCache[userId] = {
-        balance: income - expense,
-        status: existing?.status ?? "idle",
-        processingIdempotencyKey: existing?.processingIdempotencyKey ?? null,
-        lastUpdatedAt: Date.now(),
-    };
-
-    return balanceCache[userId];
-};
-
-export const updateCacheBalance = async (userId, amount, type, balanceCache, transactionRepository) => {
-    await ensureBalanceCache(userId, balanceCache, transactionRepository);
-
-    if (type === "expense") {
-        balanceCache[userId].balance -= amount;
-    } else if (type === "income") {
-        balanceCache[userId].balance += amount;
-    }
-
-    balanceCache[userId].lastUpdatedAt = Date.now();
-};

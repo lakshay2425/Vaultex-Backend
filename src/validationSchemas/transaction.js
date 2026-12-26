@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
 export const transactionSchema = z.object({
-  amount: z.coerce.number()
+  amount: z.number().int('Amount must be integer paise')
     .positive("Amount must be greater than zero")
-    .max(1000000000, "Amount exceeds maximum limit"),
+    .max(100000000000, "Amount exceeds maximum limit"),
 
   type: z.enum(["income", "expense"]),
 
@@ -41,5 +41,5 @@ export const getTransactionsQuerySchema = z.object({
 });
 
 export const idempotencyHeaderSchema = z.object({
-  idempotencyKey: z.string().trim().min(1)
+  idempotencyKey: z.string().trim().min(1).max(255)
 });

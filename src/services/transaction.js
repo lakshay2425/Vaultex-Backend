@@ -1,194 +1,21 @@
-export const getUserTransactionsService = async (input, dependencies) => {
-    const { userId, type, category } = input;
-    const { transactionRepository } = dependencies;
-    const allTransactions = await transactionRepository.findForUser({ userId, type, category });
-
-    return {
-        success: true,
-        message: "Transactions fetched successfully",
-        data: { transactions: allTransactions }
-    };
+export const getUserTransactionsService=async(input,{transactionRepository})=>({success:true,message:'Transactions fetched successfully',data:{transactions:await transactionRepository.findForUser(input)}});
+export const createTransactionService=async(input,{transactionRepository})=>{
+ const result=await transactionRepository.create(input);
+ if(result.errorType)return {success:false,...result};
+ return {success:true,replay:result.replay,message:result.replay?'This transaction has already been processed':'Transaction created successfully',data:{transactionID:result.transaction._id,transactionData:result.transaction}};
 };
-
-export const createTransactionService = async (input, dependencies) => {
-    const { userId, amount, type, date, category, description, idempotencyKey } = input;
-    const { transactionRepository, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
-
-    await ensureBalanceCache(userId);
-
-    if (type === "expense" && balanceCache[userId].balance < amount) {
-        return {
-            success: false,
-            message: "Insufficient balance for this expense transaction",
-            errorType: 400
-        };
-    }
-
-    let transaction;
-    try {
-        try {
-            const transactionDoc = {
-                amount,
-                type,
-                date,
-                category,
-                userId,
-                idempotencyKey
-            };
-            if (description !== undefined) {
-                transactionDoc.description = description;
-            }
-
-            transaction = await transactionRepository.create(transactionDoc);
-        } catch (error) {
-            if (error?.code === 11000) {
-                const existing = await transactionRepository.findByIdempotencyKey(idempotencyKey);
-                if (existing) {
-                    const err = new Error("Idempotency key already processed");
-                    err.isIdempotencyReplay = true;
-                    err.existingTransaction = existing;
-                    throw err;
-                }
-            }
-            console.error("DB Error: Failed to record the transaction", error.message);
-            const wrapped = new Error("Failed to record the transaction");
-            wrapped.statusCode = 500;
-            throw wrapped;
-        }
-        await updateCacheBalance(userId, amount, type);
-    } catch (error) {
-        if (error?.isIdempotencyReplay) {
-            return {
-                success: true,
-                replay: true,
-                message: "This transaction has already been processed",
-                data: {
-                    transactionID: error.existingTransaction._id,
-                    transactionData: error.existingTransaction
-                }
-            };
-        }
-        throw error;
-    }
-
-    return {
-        success: true,
-        replay: false,
-        message: "Transaction created successfully",
-        data: { transactionID: transaction._id, transactionData: transaction }
-    };
+export const updateTransactionService=async({userId,transaction,payload},{transactionRepository})=>{
+ const updateData=Object.fromEntries(Object.entries(payload).filter(([k,v])=>['amount','category','description'].includes(k)&&v!==undefined));
+ if(!Object.keys(updateData).length)return {success:false,errorType:400,message:'No valid fields provided for update'};
+ const result=await transactionRepository.updateForUser({transactionId:transaction._id,userId,updateData});
+ if(!result)return {success:false,errorType:400,message:'Transaction has already been deleted'};
+ return {success:true,message:'Transaction updated successfully',data:{transactionID:result._id,transactionData:result}};
 };
-
-export const updateTransactionService = async (input, dependencies) => {
-    const { userId, transaction, payload } = input;
-    const { transactionRepository, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
-
-    // Reject a deleted record before touching the balance cache.
-    if (transaction.deletedAt != null) {
-        return { success: false, message: "Transaction has already been deleted", errorType: 400 };
-    }
-
-    await ensureBalanceCache(userId);
-
-    const { _id: transactionId, amount, type } = transaction;
-    const allowedFields = ["amount", "category", "description"];
-    let isAmountUpdated = false;
-    const updateData = {};
-    for (const field of allowedFields) {
-        if (payload[field] !== undefined) {
-            updateData[field] = payload[field];
-            if (field === "amount") {
-                isAmountUpdated = true;
-            }
-        }
-    }
-
-    if (Object.keys(updateData).length === 0) {
-        return {
-            success: false,
-            message: "No valid fields provided for update",
-            errorType: 400
-        };
-    }
-
-    let updatedTransaction;
-    updatedTransaction = await transactionRepository.updateForUser({ transactionId, userId, updateData });
-    // The record could have been deleted since ownership was checked.
-    if (!updatedTransaction) {
-        return { success: false, message: "Transaction has already been deleted", errorType: 400 };
-    }
-    if (isAmountUpdated) {
-        const amountDifference = payload.amount - amount;
-        await updateCacheBalance(userId, amountDifference, type);
-    }
-
-    return {
-        success: true,
-        message: "Transaction updated successfully",
-        data: { transactionID: updatedTransaction._id, transactionData: updatedTransaction }
-    };
+export const deleteTransactionService=async({transaction},{transactionRepository})=>{
+ const deleted=await transactionRepository.softDeleteForUser({transactionId:transaction._id,userId:transaction.userId,deletedAt:new Date()});
+ return deleted?{success:true,message:'Transaction deleted successfully'}:{success:false,errorType:400,message:'This transaction has already been deleted'};
 };
-
-export const deleteLabTransactionsService = async (input, dependencies) => {
-    const { userId, labCategories } = input;
-    const { transactionRepository, balanceCache, ensureBalanceCache } = dependencies;
-
-    await ensureBalanceCache(userId);
-
-    let deletedCount = 0;
-
-    const result = await transactionRepository.softDeleteLabTransactions({
-        userId,
-        labCategories,
-        deletedAt: new Date()
-    });
-
-    deletedCount = result.modifiedCount;
-
-    const lockStatus = balanceCache[userId]?.status;
-    const processingIdempotencyKey = balanceCache[userId]?.processingIdempotencyKey ?? null;
-    delete balanceCache[userId];
-    await ensureBalanceCache(userId);
-    if (lockStatus === "processing") {
-        balanceCache[userId].status = "processing";
-        balanceCache[userId].processingIdempotencyKey = processingIdempotencyKey;
-    }
-
-    const balance = balanceCache[userId]?.balance ?? 0;
-
-    return {
-        success: true,
-        message: deletedCount > 0
-            ? "Lab transactions deleted successfully"
-            : "No lab transactions to delete",
-        data: { deletedCount, balance }
-    };
-};
-
-export const deleteTransactionService = async (input, dependencies) => {
-    const { transaction } = input;
-    const { transactionRepository, balanceCache, ensureBalanceCache, updateCacheBalance } = dependencies;
-
-    if (transaction.deletedAt !== null) {
-        return {
-            success: false,
-            message: "This transaction has already been deleted",
-            errorType: 400
-        };
-    }
-
-    const userId = transaction.userId;
-    await ensureBalanceCache(userId);
-
-    await transactionRepository.softDeleteForUser({
-        transactionId: transaction._id,
-        userId,
-        deletedAt: new Date()
-    });
-    await updateCacheBalance(userId, -transaction.amount, transaction.type);
-
-    return {
-        success: true,
-        message: "Transaction deleted successfully"
-    };
+export const deleteLabTransactionsService=async({userId,labCategories},{transactionRepository})=>{
+ const {modifiedCount:deletedCount,balance}=await transactionRepository.softDeleteLabTransactions({userId,labCategories,deletedAt:new Date()});
+ return {success:true,message:deletedCount?'Lab transactions deleted successfully':'No lab transactions to delete',data:{deletedCount,balance}};
 };

@@ -1,3 +1,5 @@
+> Historical MongoDB-era design record. For the current PostgreSQL branch, [POSTGRES.md](POSTGRES.md) supersedes the persistence, balance and idempotency design below.
+
 # Architecture & Design Decisions
 
 This document records intentional decisions made during the evolution of **Vaultex v1**, including changes from the concurrency and user-profile hardening work.
@@ -223,7 +225,7 @@ Behaviour:
 4. **Force cache rebuild:** `delete balanceCache[userId]` then `ensureBalanceCache(userId)` — do not loop `updateCacheBalance` per row.
 5. Return `{ deletedCount, balance }`; `deletedCount: 0` is still `200` (idempotent).
 
-Route **must** be registered before `DELETE /:transactionId` so `"lab"` is not parsed as an ObjectId.
+Route **must** be registered before `DELETE /:transactionId` so `"lab"` is not parsed as a transaction ID (historically ObjectId; PostgreSQL branch uses UUIDv7).
 
 ### Rationale
 
