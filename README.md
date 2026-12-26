@@ -27,7 +27,7 @@ npm run db:migrate
 npm run dev
 ```
 
-The Drizzle migration creates the schema on an empty database; A repeatable MongoDB data import is included; see POSTGRES.md before use. Production cutover is not automated. Do not run it against production without reviewing the subsequent migration plan.
+The Drizzle migration creates the schema on an empty database; A repeatable users-only MongoDB import is included; legacy transactions/categories/idempotency keys are not imported; see POSTGRES.md before use. Production cutover is not automated. Do not run it against production without reviewing the subsequent migration plan.
 
 `npm test` runs isolated PGlite PostgreSQL repository tests; no external database required. `npm run db:generate` generates Drizzle migrations for schema changes.
 

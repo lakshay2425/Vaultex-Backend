@@ -25,7 +25,7 @@ export const getUserTransactions = async (req, res, next) => {
         );
 
         if (!transactionInfo.success) {
-            return next(createHttpError(transactionInfo.errorType || 500, transactionInfo.message, transactionInfo.code ? {code:transactionInfo.code} : {}));
+            return next(createHttpError(transactionInfo.errorType || 500, transactionInfo.message));
         }
 
         returnResponse(transactionInfo.message, res, 200, transactionInfo.data);
@@ -62,7 +62,7 @@ export const createTransaction = async (req, res, next) => {
         );
 
         if (!transactionInfo.success) {
-            return next(createHttpError(transactionInfo.errorType || 500, transactionInfo.message, transactionInfo.code ? { code: transactionInfo.code } : {}));
+            return next(createHttpError(transactionInfo.errorType || 500, transactionInfo.message));
         }
 
         if (transactionInfo.replay) {

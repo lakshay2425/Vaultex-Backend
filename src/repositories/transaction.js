@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { and, eq, isNull, inArray, desc, sql } from 'drizzle-orm';
 import { db } from '../config/postgres.js';
-import { users, balances, categories, transactions, idempotencyKeys, LEGACY_TRANSACTION_HASH_UNAVAILABLE } from '../schema/postgres.js';
+import { users, balances, categories, transactions, idempotencyKeys } from '../schema/postgres.js';
 import { normalizeCategory } from '../utilis/category.js';
 import { dbOperation } from '../utilis/advanceFunctions.js';
 export const asPaiseNumber=value=>{const n=Number(value);if(!Number.isSafeInteger(n))throw new RangeError('Amount exceeds safe JSON integer range');return n;};
@@ -42,7 +42,6 @@ export const createTransactionRepository=({database,runDbOperation})=>({
   const hash=hashInput(input);
   const [existing]=await tx.select().from(idempotencyKeys).where(and(eq(idempotencyKeys.userId,input.userId),eq(idempotencyKeys.key,input.idempotencyKey),eq(idempotencyKeys.type,"transaction")));
   if(existing){
-   if(existing.hash===LEGACY_TRANSACTION_HASH_UNAVAILABLE)return {errorType:409,code:'LEGACY_IDEMPOTENCY_KEY',message:'Legacy idempotency key has no request hash; reconcile the existing transaction before retrying'};
    if(existing.hash!==hash)return {errorType:409,message:'Idempotency key reused with different input'};
    const [r]=await selectRows(tx).where(eq(transactions.idempotencyKeyId,existing.id));if(!r)throw new Error('Missing idempotent transaction');
    return {transaction:view(r),replay:true};
@@ -84,7 +83,7 @@ export const createTransactionRepository=({database,runDbOperation})=>({
  const rows=await database.select({category:categories.label,type:transactions.type,amount:sql`sum(${transactions.amount})::text`,count:sql`count(*)::text`}).from(transactions).innerJoin(categories,eq(categories.id,transactions.categoryId)).where(and(eq(transactions.userId,userId),isNull(transactions.deletedAt))).groupBy(categories.label,transactions.type);
  let income=0n,expense=0n,count=0n;const categoryMap=new Map();
  for(const r of rows){const n=BigInt(r.amount);if(r.type==='income')income+=n;else expense+=n;count+=BigInt(r.count);categoryMap.set(r.category,(categoryMap.get(r.category)??0n)+sign(n,r.type));}
- return [{totals:[{totalIncome:asPaiseNumber(income),totalExpense:asPaiseNumber(expense),count:asPaiseNumber(count)}],categoryBreakdown:[...categoryMap].map(([_id,n])=>({_id,netBalance:asPaiseNumber(n)}))}];
+ return [{totals:[{totalIncome:asPaiseNumber(income),totalExpense:asPaiseNumber(expense),count:asPaiseNumber(count)}],categoryBreakdown:[...categoryMap].sort((a,b)=>a[1]===b[1]?a[0].localeCompare(b[0]):a[1]>b[1]?-1:1).map(([_id,n])=>({_id,netBalance:asPaiseNumber(n)}))}];
  },'Failed to fetch analytics data')
 });
 export const transactionRepository=createTransactionRepository({database:db,runDbOperation:dbOperation});

@@ -2,7 +2,6 @@ import { pgTable, pgEnum, text, uuid, bigint, timestamp, unique, index, foreignK
 import { sql } from 'drizzle-orm';
 const stamp = n => timestamp(n, {withTimezone:true,mode:'date'});
 const money = n => bigint(n,{mode:'bigint'});
-export const LEGACY_TRANSACTION_HASH_UNAVAILABLE='LEGACY_TRANSACTION_HASH_UNAVAILABLE';
 export const types=pgEnum('transaction_type',['income','expense']);
 export const users=pgTable('users',{
  id:text('id').primaryKey(), name:text('name').notNull(),role:text('role').notNull().default('user'),plan:text('plan').notNull().default('free'),createdAt:stamp('created_at').defaultNow().notNull(),updatedAt:stamp('updated_at').defaultNow().notNull()
@@ -15,7 +14,7 @@ export const categories=pgTable('categories',{
 },t=>[unique('category_user_key').on(t.userId,t.key),unique('category_user_id').on(t.userId,t.id),unique('category_idempotency').on(t.idempotencyKeyId),check('category_idempotency_type',sql`${t.idempotencyType} = 'category'`),foreignKey({name:'category_idempotency_owner_type_fk',columns:[t.userId,t.idempotencyKeyId,t.idempotencyType],foreignColumns:[idempotencyKeys.userId,idempotencyKeys.id,idempotencyKeys.type]})]);
 export const idempotencyKeys=pgTable('idempotency_keys',{
  id:uuid('id').defaultRandom().primaryKey(),userId:text('user_id').notNull().references(()=>users.id),key:varchar('key',{length:255}).notNull(),type:text('type').notNull(),hash:text('hash').notNull()
-},t=>[unique('idem_user_type_key').on(t.userId,t.type,t.key),unique('idem_user_id_type').on(t.userId,t.id,t.type),check('idem_hash_valid',sql`(${t.hash} ~ '^[0-9a-f]{64}$' OR (${t.hash} = 'LEGACY_TRANSACTION_HASH_UNAVAILABLE' AND ${t.type} = 'transaction'))`)]);
+},t=>[unique('idem_user_type_key').on(t.userId,t.type,t.key),unique('idem_user_id_type').on(t.userId,t.id,t.type),check('idem_hash_valid',sql`${t.hash} ~ '^[0-9a-f]{64}$'`)]);
 export const transactions=pgTable('transactions',{
  id:text('id').primaryKey(),userId:text('user_id').notNull().references(()=>users.id),balanceId:uuid('balance_id').notNull(),categoryId:uuid('category_id').notNull(),idempotencyKeyId:uuid('idempotency_key_id').notNull(),idempotencyType:text('idempotency_type').notNull().default('transaction'),amount:money('amount').notNull(),type:types('type').notNull(),date:stamp('date').notNull(),description:varchar('description',{length:500}),deletedAt:stamp('deleted_at'),createdAt:stamp('created_at').defaultNow().notNull(),updatedAt:stamp('updated_at').defaultNow().notNull(),
 },t=>[unique('txn_user_id').on(t.userId,t.id),unique('txn_idempotency').on(t.idempotencyKeyId),

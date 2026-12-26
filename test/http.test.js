@@ -5,9 +5,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { eq,and,sql } from 'drizzle-orm';
-import { ObjectId } from 'mongodb';
 import { transactions,categories,idempotencyKeys,balances } from '../src/schema/postgres.js';
-import { migrateLegacy } from '../scripts/migrate-mongo-to-postgres.js';
+import { migrateUsers } from '../scripts/migrate-mongo-to-postgres.js';
 
 test('development HTTP API contract, access boundaries, persistence and rate limiting',async t=>{
  // No production URL or auth service may be reached. The actual app imports this in-memory DB and a synthetic verifier.
@@ -21,7 +20,7 @@ test('development HTTP API contract, access boundaries, persistence and rate lim
  mock.module(new URL('../src/utilis/jwt.js',import.meta.url).href,{namedExports:{verifyToken:async token=>{
    if(token==='expired')throw new jwt.TokenExpiredError('expired',new Date());
    if(token==='no-sub')return {};
-   if(!['alice','bob','limited','legacy','unregistered'].includes(token))throw new jwt.JsonWebTokenError('invalid');
+   if(!['alice','bob','limited','migrated','unregistered'].includes(token))throw new jwt.JsonWebTokenError('invalid');
    return {sub:token,userInfo:{userEmail:token+'@example.test'}};
  }}});
  const {default:app}=await import('../app.js');
@@ -50,11 +49,23 @@ test('development HTTP API contract, access boundaries, persistence and rate lim
   const rejected=await post('/api/transactions',{user:'alice',unit:null,key:'old-client',body:transaction()});assert.equal(rejected.status,409);
   assert.equal((await database.select().from(transactions)).length,0);
  });
- await t.test('legacy migrated transaction key yields explicit conflict, not duplicate',async()=>{
+ await t.test('users-only migrated profile has a zero ledger and uses normal idempotency for new transactions',async()=>{
   const d=new Date(date);
-  await migrateLegacy({database,sourceUsers:[{_id:'legacy',name:'Legacy',createdAt:d,updatedAt:d}],sourceTransactions:[{_id:new ObjectId('e'.repeat(24)),userId:'legacy',amount:12.34,type:'income',date:d,category:'Salary',idempotencyKey:'legacy-key',createdAt:d,updatedAt:d}]});
-  const retry=await create('legacy','legacy-key',{amount:1234});assert.equal(retry.status,409);assert.equal(retry.body.code,'LEGACY_IDEMPOTENCY_KEY');
-  assert.equal((await get('/api/transactions',{user:'legacy'})).body.transactions.length,1);
+  const sourceUsers=[{_id:'migrated',name:'Migrated profile',role:'user',plan:'free',createdAt:d,updatedAt:d}];
+  const imported=await migrateUsers({database,sourceUsers});assert.deepEqual(imported.inserted,{users:1,balances:1});
+  const profile=await get('/api/users/check',{user:'migrated'});assert.equal(profile.status,200);assert.equal(profile.body.exists,true);assert.equal(profile.body.user._id,'migrated');assert.equal(profile.body.user.name,'Migrated profile');
+  const list=await get('/api/transactions',{user:'migrated'});assert.equal(list.status,200);assert.deepEqual(list.body.transactions,[]);
+  const zero=await get('/api/analytics',{user:'migrated'});assert.equal(zero.status,200);assert.deepEqual(zero.body.totals,{totalIncome:0,totalExpense:0,count:0});assert.deepEqual(zero.body.categoryBreakdown,[]);
+  const [online]=await database.select().from(balances).where(eq(balances.userId,'migrated'));assert.equal(online.key,'online');assert.equal(online.balance,0n);
+  assert.equal((await database.select().from(idempotencyKeys)).length,0);
+  const first=await create('migrated','new-key',{amount:1234});assert.equal(first.status,201);assert.equal(first.body.transactionData.amount,1234);assert.match(first.body.transactionID,/^[a-f0-9]{24}$/);
+  const keys=await database.select().from(idempotencyKeys).where(and(eq(idempotencyKeys.userId,'migrated'),eq(idempotencyKeys.key,'new-key')));
+  assert.deepEqual(keys.map(k=>k.type).sort(),['category','transaction']);assert.ok(keys.every(k=>/^[a-f0-9]{64}$/.test(k.hash)));
+  const replay=await create('migrated','new-key',{amount:1234});assert.equal(replay.status,200);assert.equal(replay.headers.get('idempotency-replay'),'true');assert.equal(replay.body.transactionID,first.body.transactionID);
+  const conflict=await create('migrated','new-key',{amount:999});assert.equal(conflict.status,409);
+  const repeated=await migrateUsers({database,sourceUsers});assert.deepEqual(repeated.inserted,{users:0,balances:0});
+  assert.equal(repeated.perUser[0].onlineBalance.id,online.id);assert.equal(repeated.perUser[0].onlineBalance.amountPaise,'1234');
+  assert.equal((await get('/api/transactions',{user:'migrated'})).body.transactions.length,1);
  });
  await t.test('not logged in, invalid/expired tokens, missing subject and own user profile',async()=>{
   for(const path of ['/api/users/check','/api/transactions','/api/analytics'])assert.equal((await get(path)).status,400);

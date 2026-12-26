@@ -30,7 +30,7 @@ CREATE TABLE "idempotency_keys" (
 	"hash" text NOT NULL,
 	CONSTRAINT "idem_user_type_key" UNIQUE("user_id","type","key"),
 	CONSTRAINT "idem_user_id_type" UNIQUE("user_id","id","type"),
-	CONSTRAINT "idem_hash_valid" CHECK (("idempotency_keys"."hash" ~ '^[0-9a-f]{64}$' OR ("idempotency_keys"."hash" = 'LEGACY_TRANSACTION_HASH_UNAVAILABLE' AND "idempotency_keys"."type" = 'transaction')))
+	CONSTRAINT "idem_hash_valid" CHECK ("idempotency_keys"."hash" ~ '^[0-9a-f]{64}$')
 );
 --> statement-breakpoint
 CREATE TABLE "occasion_entries" (

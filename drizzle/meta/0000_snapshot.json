@@ -268,7 +268,7 @@
       "checkConstraints": {
         "idem_hash_valid": {
           "name": "idem_hash_valid",
-          "value": "(\"idempotency_keys\".\"hash\" ~ '^[0-9a-f]{64}$' OR (\"idempotency_keys\".\"hash\" = 'LEGACY_TRANSACTION_HASH_UNAVAILABLE' AND \"idempotency_keys\".\"type\" = 'transaction'))"
+          "value": "\"idempotency_keys\".\"hash\" ~ '^[0-9a-f]{64}$'"
         }
       },
       "isRLSEnabled": false

@@ -35,7 +35,7 @@ The HTTP suite uses the real Express app, router, auth middleware, controllers, 
 | T06 | Same client key used by category and transaction types | Two separate real hashes/key rows, atomically linked |
 | T07 | Existing normalized category on new transaction | New transaction key only; no category duplicate |
 | T08 | Another user may use same key | 201 with independent records |
-| T09 | Migrated legacy unavailable hash | 409 LEGACY_IDEMPOTENCY_KEY, no duplicate |
+| T09 | Users-only migrated profile; first new transaction, same-key replay, changed-payload conflict, rerun | Existing profile and zero totals/list; 201 with real scoped hashes, 200 same ID replay, 409 mismatch; rerun preserves balance and ledger |
 | T10 | List and category/type filtering | Active owner records only, case-normalized filter; invalid type 400 |
 | T11 | PATCH/DELETE another user's transaction | 403, unaffected |
 | T12 | Malformed ID, nonexistent ID, empty or invalid update | 400/404 |
@@ -49,7 +49,7 @@ The HTTP suite uses the real Express app, router, auth middleware, controllers, 
 
 ## Database-level coverage
 
-See `test/repositories.test.js` and `test/migration.test.js`: BIGINT paise, exact rupee conversion, ownership and operation-type FKs, immutable legacy transaction hashes, normalized categories, Online balance reconciliation, idempotent migration reruns, rejected corrupted source, failed transaction rollback, deleted-record exclusions.
+See `test/repositories.test.js` and `test/migration.test.js`: BIGINT paise, exact rupee conversion, ownership and operation-type FKs, valid SHA-256 hash constraint and placeholder rejection, normalized categories, Online balance reconciliation, users-only import, idempotent reruns that preserve existing activity, rejected corrupted source, failed transaction rollback, deleted-record exclusions.
 
 ## Additional manual or future validation
 
