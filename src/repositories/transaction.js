@@ -31,7 +31,7 @@ const analyticsPipeline = (matchQuery) => [
                         }
                     }
                 },
-                { $sort: { total: -1 } }
+                { $sort: { netBalance: -1 } }
             ]
         }
     }
