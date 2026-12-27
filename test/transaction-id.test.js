@@ -14,7 +14,7 @@ test('transaction route UUIDv7 validator rejects old IDs, UUIDv4 and invalid RFC
   const id=v7();
   const valid=await fetch(base+id.toUpperCase());assert.equal(valid.status,200);assert.equal((await valid.json()).id,id);
   for(const invalid of ['a'.repeat(24),v4(),id.replace(/^(........-....-....-)./,'$1c'),'invalid']){
-   const response=await fetch(base+invalid);assert.equal(response.status,400,invalid);assert.deepEqual(await response.json(),{error:'Invalid Input'});
+   const response=await fetch(base+invalid);assert.equal(response.status,400,invalid);assert.deepEqual(await response.json(),{error:'Invalid transaction ID'});
   }
  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });

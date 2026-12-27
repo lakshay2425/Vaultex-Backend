@@ -11,7 +11,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:data": "node scripts/migrate-mongo-to-postgres.js",
-    "test:migration:docker": "node scripts/test-migration-docker.js"
+    "test:migration:docker": "node scripts/test-migration-docker.js",
+    "prepare": "husky"
   },
   "keywords": [],
   "author": "",
@@ -35,6 +36,7 @@
     "@electric-sql/pglite": "^0.6.4",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.17.0",
+    "husky": "^9.1.7",
     "prettier": "3.10.3"
   }
 }

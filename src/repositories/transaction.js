@@ -199,7 +199,7 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                             type: "transaction",
                             hash,
                         })
-                        .returning({id: key.id});
+                        .returning({ id: idempotencyKeys.id });
                     const [row] = await tx
                         .insert(transactions)
                         .values({
@@ -212,7 +212,7 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                             date: input.date,
                             description: input.description,
                         })
-                        .returning({id: row.id});
+                        .returning({ id: transactions.id });
                     await adjustBalance(tx, b.id, sign(amount, input.type));
                     const [r] = await selectRows(tx).where(eq(transactions.id, row.id));
                     return { transaction: view(r), replay: false };
