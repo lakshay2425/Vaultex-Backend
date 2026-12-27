@@ -1,3 +1,5 @@
+import globals from "globals";
+
 const isFunction = (node) =>
   node?.type === "ArrowFunctionExpression" ||
   node?.type === "FunctionExpression";
@@ -96,6 +98,7 @@ export default [
   },
   {
     files: ["**/*.js"],
+    languageOptions: { ecmaVersion: "latest", sourceType: "module", globals: globals.node },
     plugins: {
       local: {
         rules: {
@@ -105,6 +108,14 @@ export default [
     },
     rules: {
       "local/blank-line-after-functions": "error",
+      "no-undef": "error",
+      "no-unreachable": "error",
+      "no-dupe-keys": "error",
+      "no-redeclare": "error",
+      "no-constant-condition": "error",
+      "no-invalid-regexp": "error",
+      "no-func-assign": "error",
+      "no-unsafe-finally": "error",
     },
   },
 ];

@@ -1,18 +1,20 @@
 {
   "name": "vaultex",
   "version": "1.0.0",
-  "description": "Vaultex — Personal Income & Expense Tracker API",
+  "description": "Vaultex \u2014 Personal Income & Expense Tracker API",
   "main": "server.js",
   "scripts": {
     "dev": "node --watch --env-file=.env.development server.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --experimental-test-module-mocks --test test/*.test.js",
     "start": "node server.js",
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:data": "node scripts/migrate-mongo-to-postgres.js",
     "test:migration:docker": "node scripts/test-migration-docker.js",
-    "prepare": "husky"
+    "prepare": "node scripts/prepare-husky.js",
+    "test:http": "node --experimental-test-module-mocks --test test/http.test.js test/docs-production.test.js",
+    "build": "node scripts/build-check.js"
   },
   "keywords": [],
   "author": "",
@@ -29,6 +31,7 @@
     "jwks-rsa": "^4.1.0",
     "mongodb": "^8.0.0",
     "pg": "^8.23.1",
+    "swagger-ui-express": "^5.0.1",
     "uuid": "13.0.0",
     "zod": "^4.3.6"
   },
@@ -36,6 +39,7 @@
     "@electric-sql/pglite": "^0.6.4",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.17.0",
+    "globals": "16.1.0",
     "husky": "^9.1.7",
     "prettier": "3.10.3"
   }

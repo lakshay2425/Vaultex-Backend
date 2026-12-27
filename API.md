@@ -1,6 +1,6 @@
 # Vaultex — API Contract (v1, PostgreSQL branch)
 
-**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions and /analytics request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
+**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions, /analytics, /balances and /labs request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
 
 Use this document to build and integrate a React frontend against the evolved backend.
 
@@ -747,11 +747,11 @@ The payload hash is generated server-side from validated amount, type, date, cat
 
 #### `DELETE /api/labs/transactions/{labTransactionId}`
 
-Hard-deletes one lab transaction belonging to the authenticated user, reverses its effect on the lab balance, and removes its idempotency history in the same database transaction. A transaction owned by another user is not exposed.
+Hard-deletes one lab transaction belonging to the authenticated user, reverses its effect on the lab balance, and removes its idempotency history in the same database transaction. A transaction owned by another user is not exposed. Success returns HTTP 204 No Content.
 
 #### `DELETE /api/labs/transactions`
 
-Hard-deletes all lab transactions for the authenticated user and reverses their net balance effect atomically. The response contains `data.deletedCount` and `data.balancePaise`. Repeating the request when there are no lab transactions succeeds with a count of zero. Personal transactions are never affected.
+Hard-deletes all lab transactions for the authenticated user and reverses their net balance effect atomically. Success returns HTTP 204 No Content, including when no lab transactions remain. Refetch the lab balance afterward. Personal transactions are never affected.
 
 ### 7.6 Personal balances
 
@@ -880,3 +880,6 @@ Use this when wiring the client so nothing is missed.
 
 ### Idempotency keys and related resources
 All idempotency keys have a real SHA-256 hash. No historical keys are migrated. New transaction and category rows can share a client request key but are isolated by operation type and hash; an already-existing category creates no additional idempotency record. Category created through PATCH (which has no request key) retains a nullable reference.
+
+
+Development Swagger UI is available at `/api-docs/` and the OpenAPI JSON at `/api-docs/openapi.json` when NODE_ENV=development. Documentation is not served in production.

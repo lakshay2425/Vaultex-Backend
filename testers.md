@@ -74,7 +74,7 @@ SELECT user_id FROM lab_balances WHERE user_id = '<authenticated-user-id>' FOR U
 
 Set `X-Lab-Lock-Mode` to `nowait`, use category `Concurrency Lab`, and submit a transaction. Expected: HTTP `409` with code `LAB_LOCK_UNAVAILABLE`; the balance and transaction table remain unchanged. Then send a distinct request with mode `wait`: it should remain pending until the SQL session runs `COMMIT`, then succeed. Always commit or roll back the SQL session after the check.
 
-Invalid values such as `immediate`, or a lock-mode header with `Idempotency Lab` or `Concurrency Lab Seed`, must return HTTP `400`. Personal transaction endpoints do not accept this header and retain their normal lock behavior.
+Invalid values such as `immediate`, or a lock-mode header with `Idempotency Lab` or `Concurrency Lab Seed`, must return HTTP `400`. Personal transaction endpoints ignore this header and retain their normal lock behavior.
 
 ## Shared lab balance and isolation
 
@@ -90,9 +90,9 @@ Create a lab transaction, then call:
 DELETE /api/labs/transactions/{labTransactionId}
 ```
 
-Expected: the transaction is hard-deleted, the lab balance is reversed, and reusing its idempotency key with the same payload creates a new transaction. A second user attempting to delete that ID must receive `404` and must not affect either user's lab balance.
+Expected: HTTP 204 No Content. The transaction is hard-deleted, the lab balance is reversed, and reusing its idempotency key with the same payload creates a new transaction. A second user attempting to delete that ID must receive `404` and must not affect either user's lab balance.
 
-`DELETE /api/labs/transactions` hard-deletes all of the authenticated user's lab transactions, reverses their net effect atomically, and returns `deletedCount` and `balancePaise`. It must not change personal transactions or analytics.
+`DELETE /api/labs/transactions` hard-deletes all of the authenticated user's lab transactions, reverses their net effect atomically, and returns HTTP 204 No Content; refetch the lab balance afterward. It must not change personal transactions or analytics.
 
 ## Personal balance limit
 
@@ -116,3 +116,34 @@ Use a disposable PostgreSQL database for the lock-contention test: hold an owned
 
 
 Run the multi-connection test against a disposable local PostgreSQL database using `VAULTEX_TEST_POSTGRES_URL=postgresql://... node --test test/personal-balance-locks.test.js`. The test requires CREATEDB and creates and cleans up its own isolated temporary database; without this explicit variable, the real PostgreSQL case is skipped.
+
+
+## Full HTTP regression and quality gates
+
+- `npm run test:http`: real Express app/router, synthetic JWT verifier and isolated PGlite fixture. No external auth or production database access.
+- `npm test`: HTTP, migration, repository, schema and lab tests. The optional native multi-connection test runs in CI against disposable PostgreSQL 16.
+- `npm run lint`: existing formatting rules plus JavaScript correctness rules.
+- `npm run build`: checks JavaScript syntax and the production app import graph without connecting to a database.
+- Pre-commit runs lint + tests; pre-push runs only build. CI runs all three for pull requests and main/staging pushes.
+
+| Scenario | Expected |
+|---|---|
+| Health / development Swagger | 200, JSON and UI available only in development |
+| Production docs and auth bypass | Docs/assets 404; missing login rejected |
+| Missing/invalid/expired login on protected routes | 400/401 |
+| Create profile / duplicate / migrated profile | 201/409; users-only import preserves balances on rerun |
+| Missing or invalid amount, balance ID, key; invalid category/date | 400 |
+| Nonexistent or other user's personal balance | 404 |
+| Create, replay, changed amount or balance with same key | 201/200/409 |
+| Another user reuses the same key | Independent transaction |
+| Filtered list and analytics | Own active personal rows only |
+| Edit/delete another user's transaction, deleted or nonexistent UUIDv7 | 404 |
+| Edit / soft-delete | 200, balance effects applied once |
+| Personal balance creation and cap | 201 then 409; lab excluded |
+| Lab wait/nowait requests | 201 if successful, 409 LAB_LOCK_UNAVAILABLE on actual contention |
+| Lab identical and differing payload retries | 200 replay, 409 IDEMPOTENCY_PAYLOAD_MISMATCH |
+| Lab hard-delete, repeated clear and cross-owner delete | 204, 204, 404; no personal effect |
+| Forced database failure | 500 with safe message |
+| 100 successful requests, next request | 429, other user unaffected |
+
+Auth cryptographic verification, browser login and deployment still need staging validation with test accounts.
