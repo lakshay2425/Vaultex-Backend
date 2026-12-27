@@ -18,13 +18,13 @@ router.delete("/lab", deleteLabTransactions);
 router.patch(
   "/:transactionId",
   validateTransactionId({ paramName: "transactionId", type: "params" }),
-  checkOwnerShip({ repository: transactionRepository, fieldToCheck: "userId" }),
+  checkOwnerShip({ repository: transactionRepository }),
   updateTransaction,
 );
 router.delete(
   "/:transactionId",
   validateTransactionId({ paramName: "transactionId", type: "params" }),
-  checkOwnerShip({ repository: transactionRepository, fieldToCheck: "userId" }),
+  checkOwnerShip({ repository: transactionRepository }),
   deleteTransaction,
 );
 

@@ -116,9 +116,15 @@ const hashInput = (i) =>
         .digest("hex");
 
 export const createTransactionRepository = ({ database, runDbOperation }) => ({
-    findById: (id) =>
+    findById: (id, userId) =>
         runDbOperation(async () => {
-            const [r] = await selectRows(database).where(eq(transactions.id, id));
+            const [r] = await selectRows(database).where(
+                and(
+                    eq(transactions.id, id),
+                    eq(transactions.userId, userId),
+                    isNull(transactions.deletedAt),
+                ),
+            );
             return r ? view(r) : null;
         }, "Failed to retrieve transaction record"),
 
