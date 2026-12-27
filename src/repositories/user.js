@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "../config/postgres.js";
-import { users, balances, labBalances } from "../schema/postgres.js";
+import { users, labBalances } from "../schema/postgres.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
 
 const serialize = ({ id, ...r }) => ({ _id: id, ...r });
@@ -11,7 +11,7 @@ export const createUserRepository = ({ database, runDbOperation }) => ({
       const [u] = await database.select().from(users).where(eq(users.id, id));
       return u ? serialize(u) : null;
     }, "Failed to find user from database"),
-  
+
   create: (payload) =>
     runDbOperation(
       () =>
@@ -27,9 +27,6 @@ export const createUserRepository = ({ database, runDbOperation }) => ({
             .onConflictDoNothing()
             .returning();
           if (!u) return null;
-          await tx
-            .insert(balances)
-            .values({ userId: u.id, key: "online", label: "Online" });
           await tx
             .insert(labBalances)
             .values({ userId: u.id })

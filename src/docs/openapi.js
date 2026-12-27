@@ -69,7 +69,7 @@ const errorResponses = {
     ref("Error"),
   ),
   409: response(
-    "Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate or plan limit",
+    "Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion",
     ref("Error"),
   ),
   429: response("Authenticated user rate limit exceeded", ref("Error")),
@@ -80,7 +80,7 @@ const moneyHeader = {
   in: "header",
   required: true,
   description:
-    "Required on every monetary endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.",
+    "Required on each balances, categories, personal transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.",
   schema: { type: "string", enum: ["paise"] },
 };
 const pathId = (name) => ({
@@ -139,10 +139,35 @@ const moneyOperation = ({
   responses: { ...errorResponses, ...responses },
 });
 
-const txnPayload = object(
-  { balanceId: uuid, amount, type, date, category, description },
-  ["balanceId", "amount", "type", "date", "category"],
-);
+const categorySelector = {
+  ...uuid,
+  description: "UUIDv7 of an owned category",
+};
+const legacyCategory = {
+  ...category,
+  description: "Legacy category text. Supply exactly one selector.",
+};
+const txnPayload = {
+  ...object(
+    {
+      balanceId: uuid,
+      amount,
+      type,
+      date,
+      categoryId: categorySelector,
+      category: legacyCategory,
+      description,
+    },
+    ["balanceId", "amount", "type", "date"],
+  ),
+  oneOf: [{ required: ["categoryId"] }, { required: ["category"] }],
+};
+const categoryResult = dataEnvelope({ category: ref("Category") });
+const balanceResult = dataEnvelope({ balance: ref("Balance") });
+const deletedSetting = {
+  description: "Deleted; no response body",
+  headers: moneyHeaders,
+};
 const txnResult = envelope({
   transactionID: uuid,
   transactionData: ref("Transaction"),
@@ -175,6 +200,7 @@ export const openApiDocument = {
     "Health",
     "Users",
     "Balances",
+    "Categories",
     "Transactions",
     "Analytics",
     "Labs",
@@ -225,7 +251,7 @@ export const openApiDocument = {
         responses: {
           ...errorResponses,
           201: response(
-            "Created profile, Online balance and lab balance",
+            "Created profile and separate lab balance; no personal balance",
             envelope({ user: ref("User") }),
           ),
         },
@@ -248,14 +274,92 @@ export const openApiDocument = {
         tags: ["Balances"],
         summary: "Create personal balance",
         description:
-          "Free or missing plan: three personal balances total including Online. Lab balance is separate.",
-        requestBody: object({ label }),
+          "Free or missing plan: at most three personal balances. Lab balance is separate. Positive initialAmount is recorded atomically as an income transaction with the shared Initial Amount category; zero creates no transaction.",
+        requestBody: object(
+          {
+            label,
+            initialAmount: {
+              ...moneyNum,
+              minimum: 0,
+              maximum: 100000000000,
+              default: 0,
+            },
+          },
+          ["label"],
+        ),
         responses: {
           201: moneyResponse(
             "Created",
             dataEnvelope({ balance: ref("Balance") }),
           ),
         },
+      }),
+    },
+    "/api/balances/{balanceId}": {
+      patch: moneyOperation({
+        tags: ["Balances"],
+        summary: "Rename an owned personal balance",
+        description: "Retains the UUID and updates labels shown in history.",
+        parameters: [pathId("balanceId")],
+        requestBody: object({ label }),
+        responses: { 200: moneyResponse("Renamed", balanceResult) },
+      }),
+      delete: moneyOperation({
+        tags: ["Balances"],
+        summary: "Delete an unused personal balance",
+        description:
+          "Any active or soft-deleted transaction or other dependent row blocks deletion with 409.",
+        parameters: [pathId("balanceId")],
+        responses: { 204: deletedSetting },
+      }),
+    },
+    "/api/categories": {
+      get: moneyOperation({
+        tags: ["Categories"],
+        summary: "List owned categories",
+        responses: {
+          200: moneyResponse(
+            "Categories",
+            dataEnvelope({
+              categories: { type: "array", items: ref("Category") },
+            }),
+          ),
+        },
+      }),
+      post: moneyOperation({
+        tags: ["Categories"],
+        summary: "Create an owned category",
+        description:
+          "Same user-scoped key and label replays. Changed payload or duplicate label returns 409.",
+        parameters: [idempotencyHeader],
+        requestBody: object({ label }),
+        responses: {
+          201: moneyResponse("Created", categoryResult),
+          200: moneyResponse(
+            "Idempotent replay",
+            categoryResult,
+            replayHeaders,
+          ),
+        },
+      }),
+    },
+    "/api/categories/{categoryId}": {
+      patch: moneyOperation({
+        tags: ["Categories"],
+        summary: "Rename an owned category",
+        description:
+          "Retains category UUID and any initial-amount marker; history and analytics reflect new label.",
+        parameters: [pathId("categoryId")],
+        requestBody: object({ label }),
+        responses: { 200: moneyResponse("Renamed", categoryResult) },
+      }),
+      delete: moneyOperation({
+        tags: ["Categories"],
+        summary: "Delete an unused category",
+        description:
+          "Any active or soft-deleted transaction or other dependent row blocks deletion with 409.",
+        parameters: [pathId("categoryId")],
+        responses: { 204: deletedSetting },
       }),
     },
     "/api/transactions": {
@@ -277,7 +381,7 @@ export const openApiDocument = {
       post: moneyOperation({
         summary: "Create a transaction on an owned balance",
         description:
-          "Select and lock the owned personal balance with FOR UPDATE. The idempotency hash includes balanceId. Replays return the same transaction without another debit/credit; different payload or balance with same user-scoped key returns 409.",
+          "Select and lock the owned personal balance with FOR UPDATE. The idempotency hash includes balanceId and categoryId (or normalized legacy category text). Replays return the same transaction without another debit/credit; different payload or balance with same user-scoped key returns 409.",
         parameters: [idempotencyHeader],
         requestBody: txnPayload,
         responses: {
@@ -290,11 +394,20 @@ export const openApiDocument = {
       patch: moneyOperation({
         summary: "Update an owned active transaction",
         description:
-          "Only amount, category and description are mutable. The balance comes from the stored transaction and is locked; deleted or foreign transactions return 404.",
+          "Only amount, categoryId (or legacy category text) and description are mutable. Category must belong to the authenticated user. The balance comes from the stored transaction and is locked; deleted or foreign transactions return 404.",
         parameters: [pathId("transactionId")],
         requestBody: {
-          ...object({ amount, category, description }, []),
+          ...object(
+            {
+              amount,
+              categoryId: categorySelector,
+              category: legacyCategory,
+              description,
+            },
+            [],
+          ),
           minProperties: 1,
+          not: { required: ["categoryId", "category"] },
         },
         responses: { 200: moneyResponse("Updated", editResult) },
       }),
@@ -407,6 +520,13 @@ export const openApiDocument = {
         key: text,
         label: text,
         balance: moneyNum,
+      }),
+      Category: object({
+        id: uuid,
+        userId: text,
+        key: text,
+        label: text,
+        isInitialAmount: { type: "boolean" },
       }),
       Transaction: object({
         _id: uuid,

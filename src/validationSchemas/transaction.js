@@ -8,7 +8,7 @@ export const balanceIdSchema = z
   )
   .transform((id) => id.toLowerCase());
 
-export const transactionSchema = z.object({
+const transactionFields = z.object({
   balanceId: balanceIdSchema,
 
   amount: z
@@ -31,7 +31,9 @@ export const transactionSchema = z.object({
     .string()
     .trim()
     .min(1, "Category is required")
-    .max(50, "Category name is too long"),
+    .max(50, "Category name is too long")
+    .optional(),
+  categoryId: balanceIdSchema.optional(),
 
   description: z.preprocess(
     (val) => (val === null || val === "" ? undefined : val),
@@ -44,11 +46,22 @@ export const transactionSchema = z.object({
   ),
 });
 
-export const updateTransactionSchema = transactionSchema.partial().omit({
-  type: true,
-  date: true,
-  balanceId: true,
-});
+export const transactionSchema = transactionFields.refine(
+  (value) => Boolean(value.categoryId) !== Boolean(value.category),
+  "Provide exactly one of categoryId or category",
+);
+
+export const updateTransactionSchema = transactionFields
+  .partial()
+  .omit({
+    type: true,
+    date: true,
+    balanceId: true,
+  })
+  .refine(
+    (value) => !(value.categoryId && value.category),
+    "Provide only one category selector",
+  );
 
 export const getTransactionsQuerySchema = z.object({
   type: z.enum(["income", "expense"]).optional(),

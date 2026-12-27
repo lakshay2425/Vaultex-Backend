@@ -45,9 +45,14 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
             throw new jwt.TokenExpiredError("expired", new Date());
           if (token === "no-sub") return {};
           if (
-            !["alice", "bob", "limited", "migrated", "unregistered"].includes(
-              token,
-            )
+            ![
+              "alice",
+              "bob",
+              "limited",
+              "migrated",
+              "unregistered",
+              "settings",
+            ].includes(token)
           )
             throw new jwt.JsonWebTokenError("invalid");
           return {
@@ -154,6 +159,9 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
             "/api/transactions/{transactionId}",
             "/api/analytics",
             "/api/balances",
+            "/api/balances/{balanceId}",
+            "/api/categories",
+            "/api/categories/{categoryId}",
             "/api/labs/balance",
             "/api/labs/transactions",
             "/api/labs/transactions/{labTransactionId}",
@@ -274,6 +282,7 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
           "/api/transactions",
           "/api/analytics",
           "/api/balances",
+          "/api/categories",
           "/api/labs/balance",
         ])
           assert.equal((await get(path)).status, 400);
@@ -302,6 +311,19 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
           });
           assert.equal(response.status, 201);
           assert.equal(response.body.user._id, user);
+          assert.deepEqual(
+            (await get("/api/balances", { user })).body.data.balances,
+            [],
+          );
+          assert.equal(
+            (await get("/api/labs/balance", { user })).body.data.balancePaise,
+            1000000,
+          );
+          assert.equal(
+            (await post("/api/balances", { user, body: { label: "Online" } }))
+              .status,
+            201,
+          );
           assert.equal(
             (await get("/api/users/check", { user })).body.user._id,
             user,
@@ -770,6 +792,198 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
           (await get("/api/analytics", { user: "alice" })).body.totals
             .totalIncome,
           12468,
+        );
+      },
+    );
+    await t.test(
+      "settings CRUD, ownership, funded opening and category selection",
+      async () => {
+        const user = "settings";
+        const options = { user };
+        assert.equal(
+          (await post("/api/users/profile", { user, body: { name: user } }))
+            .status,
+          201,
+        );
+        assert.deepEqual(
+          (await get("/api/balances", options)).body.data.balances,
+          [],
+        );
+        assert.equal(
+          (await get("/api/categories", { user, unit: null })).status,
+          409,
+        );
+        assert.equal(
+          (
+            await post("/api/balances", {
+              user,
+              body: { label: "Invalid", initialAmount: 1.5 },
+            })
+          ).status,
+          400,
+        );
+        const cash = await post("/api/balances", {
+          user,
+          body: { label: "Cash", initialAmount: 1234 },
+        });
+        assert.equal(cash.status, 201);
+        assert.equal(cash.body.data.balance.balance, 1234);
+        const balanceId = cash.body.data.balance.id;
+        const [initial] = (await get("/api/categories", options)).body.data
+          .categories;
+        assert.equal(initial.isInitialAmount, true);
+        const [opening] = (await get("/api/transactions", options)).body
+          .transactions;
+        assert.equal(opening.categoryId, initial.id);
+        assert.equal(opening.amount, 1234);
+        assert.equal(opening.type, "income");
+        assert.equal(
+          (
+            await patch("/api/categories/" + initial.id, {
+              user,
+              body: { label: "Opening funds" },
+            })
+          ).status,
+          200,
+        );
+        const savings = await post("/api/balances", {
+          user,
+          body: { label: "Savings", initialAmount: 2500 },
+        });
+        assert.equal(savings.status, 201);
+        assert.equal(
+          (await get("/api/categories", options)).body.data.categories.length,
+          1,
+        );
+        assert.ok(
+          (await get("/api/transactions", options)).body.transactions.every(
+            (row) => row.categoryId === initial.id,
+          ),
+        );
+        const makeCategory = (key, label) =>
+          post("/api/categories", { user, key, body: { label } });
+        assert.equal((await makeCategory(undefined, "Food")).status, 400);
+        const category = await makeCategory("food", "Food");
+        assert.equal(category.status, 201);
+        const categoryId = category.body.data.category.id;
+        const replay = await makeCategory("food", "Food");
+        assert.equal(replay.status, 200);
+        assert.equal(replay.headers.get("idempotency-replay"), "true");
+        assert.equal(replay.body.data.category.id, categoryId);
+        assert.equal((await makeCategory("food", "Other")).status, 409);
+        assert.equal((await makeCategory("new-food", "Food")).status, 409);
+        const foreign = (await get("/api/categories", { user: "alice" })).body
+          .data.categories[0].id;
+        const spend = {
+          balanceId,
+          categoryId,
+          amount: 100,
+          type: "expense",
+          date,
+        };
+        assert.equal(
+          (
+            await post("/api/transactions", {
+              user,
+              key: "foreign",
+              body: { ...spend, categoryId: foreign },
+            })
+          ).status,
+          404,
+        );
+        assert.equal(
+          (
+            await post("/api/transactions", {
+              user,
+              key: "ambiguous",
+              body: { ...spend, category: "Food" },
+            })
+          ).status,
+          400,
+        );
+        const made = await post("/api/transactions", {
+          user,
+          key: "spend",
+          body: spend,
+        });
+        assert.equal(made.status, 201);
+        assert.equal(made.body.transactionData.categoryId, categoryId);
+        assert.equal(
+          (
+            await post("/api/transactions", {
+              user,
+              key: "spend",
+              body: { ...spend, categoryId: initial.id },
+            })
+          ).status,
+          409,
+        );
+        const id = made.body.transactionID;
+        assert.equal(
+          (
+            await patch("/api/transactions/" + id, {
+              user,
+              body: { categoryId: foreign },
+            })
+          ).status,
+          404,
+        );
+        assert.equal(
+          (
+            await patch("/api/transactions/" + id, {
+              user,
+              body: { categoryId: initial.id },
+            })
+          ).status,
+          200,
+        );
+        assert.equal(
+          (await del("/api/categories/" + categoryId, options)).status,
+          204,
+        );
+        assert.equal(
+          (
+            await patch("/api/balances/" + balanceId, {
+              user: "bob",
+              body: { label: "Foreign" },
+            })
+          ).status,
+          404,
+        );
+        assert.equal(
+          (await del("/api/categories/" + initial.id, { user: "bob" })).status,
+          404,
+        );
+        assert.equal(
+          (
+            await patch("/api/balances/" + balanceId, {
+              user,
+              body: { label: "Wallet" },
+            })
+          ).status,
+          200,
+        );
+        assert.equal(
+          (await del("/api/transactions/" + id, options)).status,
+          200,
+        );
+        assert.equal(
+          (await del("/api/balances/" + balanceId, options)).status,
+          409,
+        );
+        assert.equal(
+          (await del("/api/categories/" + initial.id, options)).status,
+          409,
+        );
+        const empty = await post("/api/balances", {
+          user,
+          body: { label: "Empty" },
+        });
+        assert.equal(empty.status, 201);
+        assert.equal(
+          (await del("/api/balances/" + empty.body.data.balance.id, options))
+            .status,
+          204,
         );
       },
     );

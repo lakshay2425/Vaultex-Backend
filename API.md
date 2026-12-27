@@ -1,6 +1,6 @@
 # Vaultex — API Contract (v1, PostgreSQL branch)
 
-**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions, /analytics, /balances and /labs request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
+**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions, /analytics, /balances, /categories and /labs request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
 
 Use this document to build and integrate a React frontend against the evolved backend.
 
@@ -68,7 +68,7 @@ req.user = { userId: "dev-bypass-user" }
 
 ### Auth errors (apply to every protected route)
 
-Protected routes: `/api/users/*`, `/api/transactions/*`, `/api/analytics`.
+Protected routes: `/api/users/*`, `/api/transactions/*`, `/api/analytics`, `/api/balances/*`, `/api/categories/*`, `/api/labs/*`.
 
 #### Missing cookie
 
@@ -206,7 +206,7 @@ Frontend should handle both `{ message }` and `{ error }` error bodies.
 
 POST, PATCH and DELETE of normal transactions use PostgreSQL `SELECT ... FOR UPDATE` on the owned balance row, inside the database transaction. Competing writes to the same balance wait; writes to different balances can proceed independently unless they contend for a shared category or idempotency key. There is no per-user in-memory lock or fast-rejection mode.
 
-Create validates the requested balance ownership; edit/delete derive the balance from the existing transaction and re-read the active transaction after locking. The create key is unique by user, operation type and key, and its server-side payload hash includes the selected balance UUID. Identical retries return the existing record; changing the payload or balance with the same key returns 409. Failed writes roll back the idempotency record and all balance effects. Lab lock selection is separate.
+Create validates the requested balance ownership; edit/delete derive the balance from the existing transaction and re-read the active transaction after locking. The create key is unique by user, operation type and key, and its server-side payload hash includes the selected balance UUID and category UUID (or normalized legacy text). Identical retries return the existing record; changing the payload or balance with the same key returns 409. Failed writes roll back the idempotency record and all balance effects. Lab lock selection is separate.
 
 ---
 
@@ -217,8 +217,11 @@ Create validates the requested balance ownership; edit/delete derive the balance
 2. GET /api/users/check
 3. If exists === false → POST /api/users/profile  (required body: `{ "name": "..." }`)
 4. Load app data in parallel:
+     - GET /api/balances
+     - GET /api/categories
      - GET /api/analytics
      - GET /api/transactions
+   If no balances exist, configure one in Settings before creating a transaction.
 5. Mutating flows:
      - create with X-Idempotency-Key
      - update / delete with ownership (always current user)
@@ -302,7 +305,7 @@ Check whether the authenticated user already has a shadow profile.
 
 ### 6.2 `POST /api/users/profile`
 
-Create the shadow user profile for the authenticated user.
+Create the shadow user profile for the authenticated user. New profiles receive only the separate lab balance; no personal balance is created automatically. Existing and imported balances are preserved.
 
 | Item | Value |
 |---|---|
@@ -364,7 +367,7 @@ Every created profile includes `name` (validated at the API layer and required i
 
 ## 7. Transactions
 
-All transaction endpoints are scoped to the authenticated user. Transactions return the actual balanceId and balance label, categoryId and normalized category label. Category filters use lowercase trimmed keys. New personal transactions require the UUIDv7 of an owned balance from GET /api/balances. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
+All transaction endpoints are scoped to the authenticated user. Transactions return the actual balanceId and balance label, categoryId and normalized category label. Category filters use lowercase trimmed keys. New personal transactions require the UUIDv7 of an owned balance and owned category from GET /api/balances and GET /api/categories. Legacy category text is still accepted, but do not send it alongside categoryId. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
 
 ### Transaction object shape
 
@@ -374,7 +377,7 @@ All transaction endpoints are scoped to the authenticated user. Transactions ret
   "amount": 1500,
   "type": "income",
   "date": "2024-01-15T00:00:00.000Z",
-  "category": "Salary",
+  "categoryId": "0190caa5-b680-7d7c-8d5e-4b3c2a190003",
   "description": "Monthly salary deposit",
   "userId": "auth_user_01",
   "idempotencyKey": "8f3c2a1b-4d5e-6f70-8192-a3b4c5d6e7f8",
@@ -499,7 +502,8 @@ Create a transaction. **Idempotent.**
 | `amount` | `number` | Yes | Positive integer paise, max `100000000000`; strings and fractional paise rejected |
 | `type` | `string` | Yes | `"income"` or `"expense"` only |
 | `date` | ISO date string | Yes | Coerced to `Date`; **cannot be in the future** |
-| `category` | `string` | Yes | Trimmed, 1–50 chars |
+| `categoryId` | UUIDv7 | Yes unless legacy category supplied | Owned category ID; part of the idempotency hash |
+| `category` | `string` | Legacy only | Trimmed, 1–50 chars; only one selector allowed |
 | `description` | `string` | **No** | Optional. Omit, `null`, or `""` are treated as absent. When provided: trimmed, 1–500 chars |
 
 #### Success `201` — fresh create
@@ -604,7 +608,7 @@ All fields optional, but **at least one mutable field** must be present after va
 ```json
 {
   "amount": 2000,
-  "category": "Freelance",
+  "categoryId": "0190caa5-b680-7d7c-8d5e-4b3c2a190003",
   "description": "Updated description"
 }
 ```
@@ -612,7 +616,8 @@ All fields optional, but **at least one mutable field** must be present after va
 | Field | Mutable | Rules |
 |---|---|---|
 | `amount` | Yes | Same as create: `> 0`, max `100000000000` |
-| `category` | Yes | Trimmed, 1–50 chars |
+| `categoryId` | Yes | Owned UUIDv7; preferred |
+| `category` | Legacy only | Trimmed, 1–50 chars; mutually exclusive with categoryId |
 | `description` | Yes | Optional field. When provided: trimmed, 1–500 chars. Omit / `null` / `""` are ignored (no update) |
 | `type` | **No** | Rejected by schema → `400 Invalid data` |
 | `date` | **No** | Immutable |
@@ -747,15 +752,37 @@ The payload hash is generated server-side from validated amount, type, date, cat
 
 #### `DELETE /api/labs/transactions/{labTransactionId}`
 
-Hard-deletes one lab transaction belonging to the authenticated user, reverses its effect on the lab balance, and removes its idempotency history in the same database transaction. A transaction owned by another user is not exposed. Success returns HTTP 204 No Content.
+Hard-deletes one lab transaction belonging to the authenticated user, reverses its effect on the lab balance, and removes its idempotency history in the same database transaction. A transaction owned by another user is not exposed.
 
 #### `DELETE /api/labs/transactions`
 
-Hard-deletes all lab transactions for the authenticated user and reverses their net balance effect atomically. Success returns HTTP 204 No Content, including when no lab transactions remain. Refetch the lab balance afterward. Personal transactions are never affected.
+Hard-deletes all lab transactions for the authenticated user and reverses their net balance effect atomically. The response contains `data.deletedCount` and `data.balancePaise`. Repeating the request when there are no lab transactions succeeds with a count of zero. Personal transactions are never affected.
 
 ### 7.6 Personal balances
 
-`GET /api/balances` returns the authenticated user's personal balances. `POST /api/balances` creates a personal balance from `{ "label": "Travel" }`. Amounts are returned in paise. Users on a free or missing plan may have at most three personal balances, including the default Online balance; the separate lab balance does not count. The limit is checked while locking the user row in a database transaction. Paid plans are not subject to this cap.
+Personal balances and categories are managed in Settings. The money-unit header is required for every settings request.
+
+| Method | Path | Body | Successful response |
+|---|---|---|---|
+| GET | `/api/balances` | — | 200, `data.balances` array (empty for a new profile) |
+| POST | `/api/balances` | `{ "label": "Travel", "initialAmount": 12500 }` | 201, `data.balance` |
+| PATCH | `/api/balances/{balanceId}` | `{ "label": "Holiday fund" }` | 200, `data.balance` |
+| DELETE | `/api/balances/{balanceId}` | — | 204 No Content |
+
+Amounts are integer paise. Initial amount defaults to 0 and may range from 0 to 100000000000 paise. A positive initial amount creates an income transaction on the new balance with the shared per-user **Initial Amount** category, linked by ID. This category is created only when needed, and its stable marker ensures later deposits reuse the same ID even after rename. A zero initial amount creates no transaction. Balance and initial transaction creation commit atomically. A duplicate balance label returns 409 without adding another transaction. The limit is three personal balances for free or missing plans; any existing Online balance counts. The lab balance does not count. Paid plans are not subject to this cap.
+
+Rename changes the label/key while preserving the balance ID. Delete validates ownership and checks all linked records, including soft-deleted transactions. A linked transaction blocks deletion with 409 `BALANCE_HAS_TRANSACTIONS`. Other dependent records return 409. Foreign or missing balance IDs return 404.
+
+### 7.7 Personal categories
+
+| Method | Path | Body | Successful response |
+|---|---|---|---|
+| GET | `/api/categories` | — | 200, `data.categories` array |
+| POST | `/api/categories` | `{ "label": "Food" }` + `X-Idempotency-Key` | 201 or 200 replay, `data.category` |
+| PATCH | `/api/categories/{categoryId}` | `{ "label": "Groceries" }` | 200, `data.category` |
+| DELETE | `/api/categories/{categoryId}` | — | 204 No Content |
+
+Category results include `id, userId, key, label, isInitialAmount`. Labels are normalized per user, case-insensitive key uniqueness applies. Same create key and normalized payload replays; changed payload returns 409. A category rename preserves its UUIDv7; transaction labels and analytics are derived from its current label and reflect the rename. A category with any linked transactions (including soft-deleted) cannot be deleted (409 `CATEGORY_HAS_TRANSACTIONS`); suggested transaction references also prevent deletion. Foreign or missing UUIDv7 IDs return 404. For transaction create or edit, select an existing category by `categoryId`; this must be owned by the same authenticated user. Legacy text category input is retained for compatibility, but only one category selector is allowed per request.
 
 ---
 
@@ -837,12 +864,12 @@ Use this when wiring the client so nothing is missed.
 - [ ] After login → `GET /users/check` → if `exists === false`, `POST /users/profile` with `{ "name": "..." }` (required)
 - [ ] Treat HTTP status as source of truth (do not rely only on `success`)
 - [ ] Handle both error shapes: `{ message }` and `{ error: "Invalid Input" }`
-- [ ] For creates: always send `X-Idempotency-Key`; reuse on uncertain retries
+- [ ] For transactions/categories/lab creates: always send `X-Idempotency-Key`; reuse on uncertain retries
 - [ ] On `Idempotency-Replay: true` → treat as success
 - [ ] On `409` lock → brief wait + retry
 - [ ] On `429` → backoff / retry later
 - [ ] Never send `type` or `date` on PATCH
-- [ ] Send `amount` as a number or numeric string (backend coerces `"12"` → `12`)
+- [ ] Send `amount` as an integer paise JSON number; numeric strings and fractional paise are rejected
 
 ### Recommended UX mappings
 
@@ -863,6 +890,10 @@ Use this when wiring the client so nothing is missed.
 | `GET` | `/health` | Liveness |
 | `GET` | `/api/users/check` | Shadow profile exists? |
 | `POST` | `/api/users/profile` | Create shadow profile |
+| `GET/POST` | `/api/balances` | List/create personal balances |
+| `PATCH/DELETE` | `/api/balances/:balanceId` | Rename/delete unused balance |
+| `GET/POST` | `/api/categories` | List/create owned categories |
+| `PATCH/DELETE` | `/api/categories/:categoryId` | Rename/delete unused category |
 | `GET` | `/api/transactions` | List (+ optional filters) |
 | `POST` | `/api/transactions` | Create (idempotent) |
 | `PATCH` | `/api/transactions/:transactionId` | Update owned txn |
@@ -880,6 +911,5 @@ Use this when wiring the client so nothing is missed.
 
 ### Idempotency keys and related resources
 All idempotency keys have a real SHA-256 hash. No historical keys are migrated. New transaction and category rows can share a client request key but are isolated by operation type and hash; an already-existing category creates no additional idempotency record. Category created through PATCH (which has no request key) retains a nullable reference.
-
 
 Development Swagger UI is available at `/api-docs/` and the OpenAPI JSON at `/api-docs/openapi.json` when NODE_ENV=development. Documentation is not served in production.

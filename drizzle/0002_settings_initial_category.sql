@@ -1,0 +1,2 @@
+ALTER TABLE "categories" ADD COLUMN "is_initial_amount" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "category_user_initial_amount" ON "categories" USING btree ("user_id") WHERE "categories"."is_initial_amount" = true;
