@@ -5,9 +5,25 @@ import userRouter from "./user.js";
 import { optionalAuth } from "../middleware/authMiddleware.js";
 import analyticsRouter from "./analytics.js";
 import transactionRouter from "./transaction.js";
+import balanceRouter from "./balance.js";
+import labRouter from "./lab.js";
 import { userRateLimiter } from "../middleware/rateLimiter.js";
 
 router.use("/users", userRouter);
+router.use(
+  "/balances",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  balanceRouter,
+);
+router.use(
+  "/labs",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  labRouter,
+);
 router.use(
   "/analytics",
   requirePaiseContract,

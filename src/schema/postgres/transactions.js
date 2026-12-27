@@ -47,7 +47,7 @@ export const transactions = pgTable(
     }),
     foreignKey({
       name: "txn_idempotency_owner_type_fk",
-      columns: [t.userId, t.idempotencyKeyId],
+      columns: [t.userId, t.idempotencyKeyId, t.idempotencyType],
       foreignColumns: [
         idempotencyKeys.userId,
         idempotencyKeys.id,

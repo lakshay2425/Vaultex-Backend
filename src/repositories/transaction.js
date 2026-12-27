@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, isNull, inArray, desc, sql } from "drizzle-orm";
+import { and, eq, isNull, desc, sql } from "drizzle-orm";
 import { db } from "../config/postgres.js";
 import {
     users,
@@ -10,13 +10,8 @@ import {
 } from "../schema/postgres.js";
 import { normalizeCategory } from "../utilis/category.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
-
-export const asPaiseNumber = (value) => {
-    const n = Number(value);
-    if (!Number.isSafeInteger(n))
-        throw new RangeError("Amount exceeds safe JSON integer range");
-    return n;
-};
+import { asPaiseNumber } from "../utilis/paise.js";
+export { asPaiseNumber } from "../utilis/paise.js";
 
 const sign = (amount, type) => (type === "income" ? amount : -amount);
 

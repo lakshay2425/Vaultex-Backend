@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "../config/postgres.js";
-import { users, balances } from "../schema/postgres.js";
+import { users, balances, labBalances } from "../schema/postgres.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
 
 const serialize = ({ id, ...r }) => ({ _id: id, ...r });
@@ -30,6 +30,10 @@ export const createUserRepository = ({ database, runDbOperation }) => ({
           await tx
             .insert(balances)
             .values({ userId: u.id, key: "online", label: "Online" });
+          await tx
+            .insert(labBalances)
+            .values({ userId: u.id })
+            .onConflictDoNothing();
           return serialize(u);
         }),
       "Failed to create user profile",

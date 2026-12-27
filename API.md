@@ -707,73 +707,61 @@ No transaction payload is returned.
 
 ---
 
-### 7.5 `DELETE /api/transactions/lab`
+### 7.5 Lab APIs
 
-Bulk soft-delete all **lab demo** transactions for the authenticated user. Real transactions (any other category) are never affected.
+Lab data is isolated from personal balances, transaction history, and analytics. Every route is scoped to the authenticated user and requires `X-Vaultex-Money-Unit: paise`. Lab transaction amounts are integer paise. There is intentionally no lab transaction-list endpoint.
 
-| Item | Value |
-|---|---|
-| Auth | Required |
-| Rate limited | Yes |
-| Ownership | Scoped to authenticated `userId` only |
-| Lock check | Yes |
-| Request body | None |
+#### `GET /api/labs/balance`
 
-#### Categories deleted
+Returns the authenticated user's shared lab balance in `data.balancePaise`. New users start with 1,000,000 paise (₹10,000). The Idempotency Lab and Concurrency Lab use this same balance.
 
-Only active rows (`deletedAt: null`) whose `category` is one of:
+#### `POST /api/labs/transactions`
 
-| Category | Typical source |
-|---|---|
-| `Idempotency Lab` | Idempotency Lab |
-| `Concurrency Lab` | Concurrency Lab |
-| `Concurrency Lab Seed` | Demo income before Concurrency Lab |
+Creates a lab transaction and adjusts the lab balance atomically.
 
-Defined in `src/constants/labCategories.js`.
+**Headers**
 
-#### Success `200` (transactions deleted)
+| Header | Required | Rules |
+|---|---|---|
+| `X-Idempotency-Key` | Yes | Reuse for retries of the same request. Scoped to this user. |
+| `X-Lab-Lock-Mode` | No | `wait` (default) or `nowait`; accepted only for category `Concurrency Lab`. |
+
+**Body**
 
 ```json
 {
-  "success": true,
-  "message": "Lab transactions deleted successfully",
-  "data": {
-    "deletedCount": 12,
-    "balance": 1500
-  }
+  "amount": 12500,
+  "type": "expense",
+  "date": "2026-01-20T12:00:00.000Z",
+  "category": "Concurrency Lab",
+  "description": "Concurrent purchase"
 }
 ```
 
-#### Success `200` (nothing to delete)
+`category` must be `Idempotency Lab`, `Concurrency Lab`, or `Concurrency Lab Seed`. A `Concurrency Lab Seed` income transaction adds simulated funds to the shared lab balance. It does not create or modify a personal balance.
 
-Idempotent — not an error:
+**Outcomes**
 
-```json
-{
-  "success": true,
-  "message": "No lab transactions to delete",
-  "data": {
-    "deletedCount": 0,
-    "balance": 1500
-  }
-}
-```
+- `201`: new transaction; `data` includes `transactionID`, `transactionData`, and `balancePaise`.
+- `200` with `Idempotency-Replay: true`: same user, key, and payload were already committed. The existing transaction is returned without a second balance update.
+- `409` with code `IDEMPOTENCY_PAYLOAD_MISMATCH`: the key was already used with a different payload. The balance is unchanged.
+- With `X-Lab-Lock-Mode: wait`, competing requests wait for the lab-balance row lock (the default).
+- With `X-Lab-Lock-Mode: nowait`, a locked balance returns `409` with code `LAB_LOCK_UNAVAILABLE`. This is distinct from an idempotency conflict.
+- Invalid lock modes, or using this header for another lab category, return `400`.
 
-| Field | Meaning |
-|---|---|
-| `data.deletedCount` | Number of rows soft-deleted in this request |
-| `data.balance` | User net balance after cleanup (income − expense, active rows only) |
+The payload hash is generated server-side from validated amount, type, date, category, and description. The unique `(user_id, idempotency_key)` constraint and row lock make concurrent retries safe.
 
-#### Failures
+#### `DELETE /api/labs/transactions/{labTransactionId}`
 
-| Status | Body | When | Frontend action |
-|---|---|---|---|
-| `400` / `401` | Auth errors | Cookie issues | Login |
-| `409` | Lock held | Concurrent write | Wait + retry |
-| `429` | Rate limited | Too many calls | Retry later |
-| `500` | e.g. `Failed to delete lab transactions` | Unexpected | Error toast |
+Hard-deletes one lab transaction belonging to the authenticated user, reverses its effect on the lab balance, and removes its idempotency history in the same database transaction. A transaction owned by another user is not exposed.
 
-**Frontend action:** show confirmation before calling; on success refresh transaction list and analytics.
+#### `DELETE /api/labs/transactions`
+
+Hard-deletes all lab transactions for the authenticated user and reverses their net balance effect atomically. The response contains `data.deletedCount` and `data.balancePaise`. Repeating the request when there are no lab transactions succeeds with a count of zero. Personal transactions are never affected.
+
+### 7.6 Personal balances
+
+`GET /api/balances` returns the authenticated user's personal balances. `POST /api/balances` creates a personal balance from `{ "label": "Travel" }`. Amounts are returned in paise. Users on a free or missing plan may have at most three personal balances, including the default Online balance; the separate lab balance does not count. The limit is checked while locking the user row in a database transaction. Paid plans are not subject to this cap.
 
 ---
 

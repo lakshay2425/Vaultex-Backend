@@ -1,0 +1,99 @@
+# Backend API test guide
+
+The focused automated coverage is in `test/labs.test.js`; run it with:
+
+```sh
+node --test test/labs.test.js
+```
+
+Run the full test suite and lint before release:
+
+```sh
+npm test
+npm run lint
+```
+
+## Request setup
+
+Use an authenticated session cookie and include the paise contract header on every balance or lab request:
+
+```powershell
+$Api = "http://localhost:3000/api"
+$Headers = @{
+  Cookie = "token=<session-jwt>"
+  "X-Vaultex-Money-Unit" = "paise"
+}
+```
+
+Replace `<session-jwt>` with a local test user's token. Amounts in request and response bodies are integer paise.
+
+## Lab idempotency
+
+Create a transaction with a stable key and payload. Re-send the exact same request with the same key:
+
+```powershell
+$Headers["X-Idempotency-Key"] = "manual-idem-001"
+$Body = @{
+  amount = 250
+  type = "income"
+  date = "2025-01-15T12:00:00.000Z"
+  category = "Idempotency Lab"
+  description = "Replay check"
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$Api/labs/transactions" -Headers $Headers -ContentType "application/json" -Body $Body
+```
+
+Expected: the first request returns `201`; the retry returns `200`, includes `Idempotency-Replay: true`, and returns the same `transactionID`. `GET /api/labs/balance` should reflect the income only once.
+
+Change only `description`, keep the same key, and retry. Expected: HTTP `409`, code `IDEMPOTENCY_PAYLOAD_MISMATCH`, and no balance change. The server computes the payload hash; clients must not send one.
+
+## Concurrency lock modes
+
+The header applies only to `Concurrency Lab` transaction creates. Omit it or use `wait` for normal serialized execution:
+
+```powershell
+$Headers["X-Idempotency-Key"] = "manual-wait-001"
+$Headers["X-Lab-Lock-Mode"] = "wait"
+$Body = @{
+  amount = 125
+  type = "expense"
+  date = "2025-01-15T12:00:00.000Z"
+  category = "Concurrency Lab"
+  description = "Wait for row lock"
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "$Api/labs/transactions" -Headers $Headers -ContentType "application/json" -Body $Body
+```
+
+To exercise `nowait` reliably, start a SQL transaction as the same application user and hold the user's lab-balance row lock:
+
+```sql
+BEGIN;
+SELECT user_id FROM lab_balances WHERE user_id = '<authenticated-user-id>' FOR UPDATE;
+-- Keep this transaction open while sending the API request from another terminal.
+```
+
+Set `X-Lab-Lock-Mode` to `nowait`, use category `Concurrency Lab`, and submit a transaction. Expected: HTTP `409` with code `LAB_LOCK_UNAVAILABLE`; the balance and transaction table remain unchanged. Then send a distinct request with mode `wait`: it should remain pending until the SQL session runs `COMMIT`, then succeed. Always commit or roll back the SQL session after the check.
+
+Invalid values such as `immediate`, or a lock-mode header with `Idempotency Lab` or `Concurrency Lab Seed`, must return HTTP `400`. Personal transaction endpoints do not accept this header and retain their normal lock behavior.
+
+## Shared lab balance and isolation
+
+Use `Concurrency Lab Seed` with `type: income` to add simulated funds. Confirm `GET /api/labs/balance` reports the updated `balancePaise`; both labs read the same lab balance.
+
+Verify isolation by checking that lab transactions do not appear in personal transaction history or analytics and do not change the user's personal Online balance. The lab API intentionally has no transaction-list endpoint.
+
+## Deletion and user ownership
+
+Create a lab transaction, then call:
+
+```text
+DELETE /api/labs/transactions/{labTransactionId}
+```
+
+Expected: the transaction is hard-deleted, the lab balance is reversed, and reusing its idempotency key with the same payload creates a new transaction. A second user attempting to delete that ID must receive `404` and must not affect either user's lab balance.
+
+`DELETE /api/labs/transactions` hard-deletes all of the authenticated user's lab transactions, reverses their net effect atomically, and returns `deletedCount` and `balancePaise`. It must not change personal transactions or analytics.
+
+## Personal balance limit
+
+For a free or missing-plan user, count the default `Online` balance as one. Create two more personal balances successfully; the next create must return HTTP `409` with code `PERSONAL_BALANCE_LIMIT_REACHED`. Concurrent create requests must not raise the final personal balance count above three. The lab balance is separate and does not count. A user with a paid plan is not subject to this three-balance cap.

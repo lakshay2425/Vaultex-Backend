@@ -2,6 +2,8 @@
 export { types } from "./postgres/enums.js";
 export { users } from "./postgres/users.js";
 export { balances } from "./postgres/balances.js";
+export { labBalances } from "./postgres/lab-balances.js";
+export { labTransactions } from "./postgres/lab-transactions.js";
 export { idempotencyKeys } from "./postgres/idempotency-keys.js";
 export { categories } from "./postgres/categories.js";
 export { transactions } from "./postgres/transactions.js";

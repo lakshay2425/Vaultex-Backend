@@ -5,12 +5,12 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { eq } from 'drizzle-orm';
 import { v4, v7, version, validate } from 'uuid';
-import { users,balances,categories,transactions,idempotencyKeys,suggestedTransactions,reimbursements,occasions,occasionEntries } from '../src/schema/postgres.js';
+import { users,balances,labBalances,labTransactions,categories,transactions,idempotencyKeys,suggestedTransactions,reimbursements,occasions,occasionEntries } from '../src/schema/postgres.js';
 import { createUserRepository } from '../src/repositories/user.js';
 import { createTransactionRepository } from '../src/repositories/transaction.js';
 import { dbOperation } from '../src/utilis/advanceFunctions.js';
 
-test('all eight relational entities generate UUIDv7 IDs, preserve references and have shared timestamps',async()=>{
+test('relational entities generate UUIDv7 IDs, preserve references and have shared timestamps',async()=>{
  const pg=new PGlite();try{
   const database=drizzle(pg);await migrate(database,{migrationsFolder:'./drizzle'});
   const userRepo=createUserRepository({database,runDbOperation:dbOperation});
@@ -22,6 +22,7 @@ test('all eight relational entities generate UUIDv7 IDs, preserve references and
   const tx=created.transaction;
   assert.equal(tx.idempotencyKey,'request-key-not-a-uuid');
   assert.equal(version(tx._id),7);
+  await database.insert(labTransactions).values({userId,category:'Concurrency Lab',amount:100n,type:'income',date:new Date('2020-01-01'),idempotencyKey:'lab-schema-key',payloadHash:'a'.repeat(64)});
   const [balance]=await database.select().from(balances).where(eq(balances.id,tx.balanceId));
   const [category]=await database.select().from(categories).where(eq(categories.id,tx.categoryId));
   const [occasionKey]=await database.insert(idempotencyKeys).values({userId,key:'occasion-key',type:'occasion',hash:'a'.repeat(64)}).returning();
@@ -30,12 +31,15 @@ test('all eight relational entities generate UUIDv7 IDs, preserve references and
   const [reimbursement]=await database.insert(reimbursements).values({transactionId:tx._id,amount:100n,source:'Fixture'}).returning();
   const [suggested]=await database.insert(suggestedTransactions).values({userId,balanceId:balance.id,categoryId:category.id,type:'income',defaultAmount:100n}).returning();
   assert.equal(entry.transactionId,tx._id);assert.equal(reimbursement.transactionId,tx._id);
-  for(const table of [balances,categories,transactions,idempotencyKeys,suggestedTransactions,reimbursements,occasions,occasionEntries]){
+  for(const table of [balances,categories,transactions,labTransactions,idempotencyKeys,suggestedTransactions,reimbursements,occasions,occasionEntries]){
    const rows=await database.select().from(table);assert.ok(rows.length>0);
    for(const row of rows){
     assert.ok(validate(row.id));assert.equal(version(row.id),7);
     assert.ok(row.createdAt instanceof Date);assert.ok(row.updatedAt instanceof Date);
    }
+   const [labBalance]=await database.select().from(labBalances).where(eq(labBalances.userId,userId));
+   assert.equal(labBalance.balance,1000000n);
+   assert.ok(labBalance.createdAt instanceof Date);assert.ok(labBalance.updatedAt instanceof Date);
   }
   const earlier=new Date('2020-01-01');
   await database.update(suggestedTransactions).set({updatedAt:earlier}).where(eq(suggestedTransactions.id,suggested.id));

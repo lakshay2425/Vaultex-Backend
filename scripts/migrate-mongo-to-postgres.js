@@ -1,7 +1,7 @@
 import { MongoClient } from 'mongodb';
 import { fileURLToPath } from 'node:url';
 import { and,eq,sql } from 'drizzle-orm';
-import { users,balances } from '../src/schema/postgres.js';
+import { users,balances,labBalances } from '../src/schema/postgres.js';
 
 const sourceId=value=>{if(value==null||!String(value).trim())throw new Error('Missing source user ID');return String(value);};
 const date=value=>{if(value==null)throw new Error('Missing source timestamp');const d=new Date(value);if(!Number.isFinite(d.getTime()))throw new Error('Invalid source timestamp');return d;};
@@ -19,7 +19,7 @@ export async function migrateUsers({sourceUsers,database}){
  return database.transaction(async tx=>{
   await tx.execute(sql`select pg_advisory_xact_lock(837261901)`);
   const seen=new Set(),perUser=[];
-  let usersInserted=0,balancesInserted=0;
+  let usersInserted=0,balancesInserted=0,labBalancesInserted=0;
   for await(const u of sourceUsers){
    const userId=sourceId(u._id);
    if(seen.has(userId))throw new Error('Duplicate source user '+userId);
@@ -36,12 +36,18 @@ export async function migrateUsers({sourceUsers,database}){
    const [existingBalance]=newBalance?[]:await tx.select().from(balances).where(and(eq(balances.userId,userId),eq(balances.key,'online')));
    const balance=newBalance??existingBalance;
    if(!balance||balance.label!=='Online')throw new Error('Online balance label mismatch: '+userId);
+   const [newLabBalance]=await tx.insert(labBalances).values({userId}).onConflictDoNothing().returning({userId:labBalances.userId,balance:labBalances.balance});
+   if(newLabBalance)labBalancesInserted++;
+   const [existingLabBalance]=newLabBalance?[]:await tx.select({userId:labBalances.userId,balance:labBalances.balance}).from(labBalances).where(eq(labBalances.userId,userId));
+   const labBalance=newLabBalance??existingLabBalance;
+   if(!labBalance)throw new Error('Lab balance missing for user: '+userId);
    // Existing balances may have legitimate activity. Do NOT update/reset them.
-   perUser.push({userId,mongodb:{users:1},postgresql:{users:1},onlineBalance:{id:balance.id,key:balance.key,label:balance.label,amountPaise:balance.balance.toString(),created:!!newBalance}});
+   perUser.push({userId,mongodb:{users:1},postgresql:{users:1},onlineBalance:{id:balance.id,key:balance.key,label:balance.label,amountPaise:balance.balance.toString(),created:!!newBalance},labBalance:{amountPaise:labBalance.balance.toString(),created:!!newLabBalance}});
   }
   const [{count:targetUsers}]=await tx.select({count:sql`count(*)::text`}).from(users);
   const [{count:targetOnline}]=await tx.select({count:sql`count(*)::text`}).from(balances).where(eq(balances.key,'online'));
-  return {mongodb:{users:seen.size},postgresql:{matchedUsers:seen.size,matchedOnlineBalances:perUser.length,totalUsers:Number(targetUsers),totalOnlineBalances:Number(targetOnline)},inserted:{users:usersInserted,balances:balancesInserted},perUser};
+  const [{count:targetLabBalances}]=await tx.select({count:sql`count(*)::text`}).from(labBalances);
+  return {mongodb:{users:seen.size},postgresql:{matchedUsers:seen.size,matchedOnlineBalances:perUser.length,matchedLabBalances:perUser.length,totalUsers:Number(targetUsers),totalOnlineBalances:Number(targetOnline),totalLabBalances:Number(targetLabBalances)},inserted:{users:usersInserted,balances:balancesInserted,labBalances:labBalancesInserted},perUser};
  });
 }
 async function main(){

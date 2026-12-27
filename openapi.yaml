@@ -1,0 +1,391 @@
+openapi: 3.1.0
+info:
+  title: Vaultex Balance and Lab API
+  version: 1.0.0
+  description: Personal balance and isolated lab endpoints. Monetary amounts use integer paise.
+servers:
+  - url: /api
+security:
+  - sessionCookie: []
+paths:
+  /balances:
+    get:
+      summary: List personal balances
+      parameters:
+        - $ref: "#/components/parameters/MoneyUnit"
+      responses:
+        "200":
+          description: Personal balances for the authenticated user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [balances]
+                    properties:
+                      balances:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/PersonalBalance"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    post:
+      summary: Create a personal balance
+      description: Free or missing-plan users can have at most three personal balances, including Online.
+      parameters:
+        - $ref: "#/components/parameters/MoneyUnit"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label]
+              properties:
+                label:
+                  type: string
+                  minLength: 1
+                  maxLength: 50
+                  example: Travel
+      responses:
+        "201":
+          description: Personal balance created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [balance]
+                    properties:
+                      balance:
+                        $ref: "#/components/schemas/PersonalBalance"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: Balance already exists or the free-plan limit is reached
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /labs/balance:
+    get:
+      summary: Get the shared lab balance
+      description: Both labs share this balance; a new user starts with 1,000,000 paise.
+      parameters:
+        - $ref: "#/components/parameters/MoneyUnit"
+      responses:
+        "200":
+          description: Lab balance
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [balancePaise]
+                    properties:
+                      balancePaise:
+                        type: integer
+                        format: int64
+                        example: 1000000
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /labs/transactions:
+    post:
+      summary: Create or replay a lab transaction
+      description: >
+        Lab writes are atomic and user-scoped. Identical key/payload retries replay
+        the existing transaction; a different payload for the same key conflicts.
+        No lab transaction list endpoint is provided.
+      parameters:
+        - $ref: "#/components/parameters/MoneyUnit"
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - name: X-Lab-Lock-Mode
+          in: header
+          required: false
+          description: Only supported for category Concurrency Lab; defaults to wait.
+          schema:
+            type: string
+            enum: [wait, nowait]
+            default: wait
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LabTransactionInput"
+      responses:
+        "201":
+          description: New transaction created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabTransactionResponse"
+        "200":
+          description: Existing transaction replayed without a second balance update
+          headers:
+            Idempotency-Replay:
+              schema:
+                type: string
+                const: "true"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabTransactionResponse"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: Payload conflict or NOWAIT row-lock rejection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                idempotencyPayloadMismatch:
+                  value:
+                    message: Idempotency key reused with different lab input
+                    code: IDEMPOTENCY_PAYLOAD_MISMATCH
+                lockUnavailable:
+                  value:
+                    message: Lab balance is locked by another request
+                    code: LAB_LOCK_UNAVAILABLE
+        "429":
+          $ref: "#/components/responses/Error"
+  /labs/transactions/{labTransactionId}:
+    delete:
+      summary: Hard-delete one lab transaction
+      description: Reverses the transaction's balance effect and removes its idempotency history atomically.
+      parameters:
+        - $ref: "#/components/parameters/MoneyUnit"
+        - name: labTransactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Transaction deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [balancePaise]
+                    properties:
+                      balancePaise:
+                        type: integer
+                        format: int64
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+    delete:
+      summary: Hard-delete all the authenticated user's lab transactions
+      description: Reverses the net lab-balance effect atomically; personal transactions are untouched.
+      parameters:
+        - $ref: "#/components/parameters/MoneyUnit"
+      responses:
+        "200":
+          description: Transactions deleted, or none existed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [deletedCount, balancePaise]
+                    properties:
+                      deletedCount:
+                        type: integer
+                        minimum: 0
+                      balancePaise:
+                        type: integer
+                        format: int64
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: token
+  parameters:
+    MoneyUnit:
+      name: X-Vaultex-Money-Unit
+      in: header
+      required: true
+      description: Must be paise; successful responses also advertise this contract.
+      schema:
+        type: string
+        const: paise
+  schemas:
+    PersonalBalance:
+      type: object
+      required: [id, userId, key, label, balance]
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+        key:
+          type: string
+        label:
+          type: string
+        balance:
+          type: integer
+          format: int64
+          description: Integer paise.
+    LabTransactionInput:
+      type: object
+      required: [amount, type, date, category]
+      properties:
+        amount:
+          type: integer
+          minimum: 1
+          maximum: 100000000000
+          description: Integer paise.
+        type:
+          type: string
+          enum: [income, expense]
+        date:
+          type: string
+          format: date-time
+        category:
+          type: string
+          enum: [Idempotency Lab, Concurrency Lab, Concurrency Lab Seed]
+        description:
+          type: string
+          maxLength: 500
+    LabTransaction:
+      type: object
+      required: [_id, userId, category, amount, type, date, idempotencyKey]
+      properties:
+        _id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+        category:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          description: Integer paise.
+        type:
+          type: string
+          enum: [income, expense]
+        date:
+          type: string
+          format: date-time
+        description:
+          type: [string, "null"]
+        idempotencyKey:
+          type: string
+    LabTransactionResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success:
+          type: boolean
+          const: true
+        message:
+          type: string
+        data:
+          type: object
+          required: [transactionID, transactionData, balancePaise]
+          properties:
+            transactionID:
+              type: string
+              format: uuid
+            transactionData:
+              $ref: "#/components/schemas/LabTransaction"
+            balancePaise:
+              type: integer
+              format: int64
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+        code:
+          type: string
+        errStack:
+          type: string
+  responses:
+    Error:
+      description: Request failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
