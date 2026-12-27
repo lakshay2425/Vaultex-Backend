@@ -7,6 +7,7 @@
     "dev": "node --watch --env-file=.env.development server.js",
     "test": "node --test test/*.test.js",
     "start": "node server.js",
+    "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:data": "node scripts/migrate-mongo-to-postgres.js",
@@ -32,6 +33,8 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",
-    "drizzle-kit": "^0.31.11"
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^10.17.0",
+    "prettier": "3.10.3"
   }
 }

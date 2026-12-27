@@ -1,14 +1,26 @@
-import express from 'express';
+import express from "express";
 const router = express.Router();
-import { requirePaiseContract } from '../middleware/moneyUnit.js';
-import userRouter from './user.js';
-import { optionalAuth } from '../middleware/authMiddleware.js';
-import analyticsRouter from './analytics.js';
-import transactionRouter from './transaction.js';
-import {userRateLimiter} from "../middleware/rateLimiter.js";
+import { requirePaiseContract } from "../middleware/moneyUnit.js";
+import userRouter from "./user.js";
+import { optionalAuth } from "../middleware/authMiddleware.js";
+import analyticsRouter from "./analytics.js";
+import transactionRouter from "./transaction.js";
+import { userRateLimiter } from "../middleware/rateLimiter.js";
 
 router.use("/users", userRouter);
-router.use("/analytics", requirePaiseContract, optionalAuth, userRateLimiter, analyticsRouter);
-router.use("/transactions", requirePaiseContract, optionalAuth, userRateLimiter,transactionRouter);
+router.use(
+  "/analytics",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  analyticsRouter,
+);
+router.use(
+  "/transactions",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  transactionRouter,
+);
 
 export default router;
