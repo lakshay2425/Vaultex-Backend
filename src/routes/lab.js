@@ -11,7 +11,7 @@ const router = express.Router();
 
 router.get("/balance", getLabBalance);
 router.post("/transactions", createLabTransaction);
-router.delete("/transactions", rejectLabLockMode, deleteAllLabTransactions);
+router.delete("/transactions", deleteAllLabTransactions);
 router.delete(
   "/transactions/:labTransactionId",
   validateTransactionId({
