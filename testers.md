@@ -121,7 +121,7 @@ Run the multi-connection test against a disposable local PostgreSQL database usi
 ## Full HTTP regression and quality gates
 
 - `npm run test:http`: real Express app/router, synthetic JWT verifier and isolated PGlite fixture. No external auth or production database access.
-- `npm test`: HTTP, migration, repository, schema and lab tests. The optional native multi-connection test runs in CI against disposable PostgreSQL 16.
+- `npm test`: HTTP, migration, repository, schema and lab tests. The optional native multi-connection and settings HTTP tests run in CI against disposable PostgreSQL 16.
 - `npm run lint`: existing formatting rules plus JavaScript correctness rules.
 - `npm run build`: checks JavaScript syntax and the production app import graph without connecting to a database.
 - Pre-commit runs lint + tests; pre-push runs only build. CI runs all three for pull requests and main/staging pushes.
@@ -131,7 +131,7 @@ Run the multi-connection test against a disposable local PostgreSQL database usi
 | Health / development Swagger | 200, JSON and UI available only in development |
 | Production docs and auth bypass | Docs/assets 404; missing login rejected |
 | Missing/invalid/expired login on protected routes | 400/401 |
-| Create profile / duplicate / migrated profile | 201/409; users-only import preserves balances on rerun |
+| Create profile / duplicate / migrated profile | 201/409; new profiles have only lab balance; imported profiles retain Online balance |
 | Missing or invalid amount, balance ID, key; invalid category/date | 400 |
 | Nonexistent or other user's personal balance | 404 |
 | Create, replay, changed amount or balance with same key | 201/200/409 |
@@ -147,3 +147,14 @@ Run the multi-connection test against a disposable local PostgreSQL database usi
 | 100 successful requests, next request | 429, other user unaffected |
 
 Auth cryptographic verification, browser login and deployment still need staging validation with test accounts.
+
+## Settings and new-profile flow
+
+- New profiles create a lab balance only; personal list returns an empty array.
+- POST /api/balances with integer initialAmount > 0 creates an income transaction on that balance atomically. Zero creates no transaction.
+- The first positive initial amount creates/reuses the Initial Amount category. Later positive amounts reuse its UUID even if renamed. Concurrent balance creates respect the free plan limit.
+- POST /api/categories requires a user-scoped idempotency key. Identical retries return 200 with the same category; changed payloads and duplicate labels return 409.
+- PATCH settings preserves identifiers; transaction history and analytics show current labels. Foreign UUIDs return 404.
+- DELETE settings returns 204 when no references exist. Active and soft-deleted transaction references must return 409. Creation/deletion races must never create an orphaned reference.
+- POST/PATCH transaction accepts an owned categoryId. A foreign ID returns 404 and cannot change balances; changing categoryId for the same create key returns 409.
+- Run npm test for repository coverage. Set VAULTEX_TEST_POSTGRES_URL only to a disposable PostgreSQL server to exercise actual HTTP and multiple-connection races (each native test creates/cleans its own database).

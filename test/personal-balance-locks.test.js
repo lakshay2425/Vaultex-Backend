@@ -38,8 +38,8 @@ const fixture = async (database) => {
   });
   await userRepo.create({ _id: "owner", name: "Owner" });
   await userRepo.create({ _id: "other", name: "Other" });
-  const [online] = await balanceRepo.findForUser("owner");
-  const [other] = await balanceRepo.findForUser("other");
+  const { balance: online } = await balanceRepo.createForUser({ userId: "owner", label: "Online" });
+  const { balance: other } = await balanceRepo.createForUser({ userId: "other", label: "Online" });
   const { balance: cash } = await balanceRepo.createForUser({
     userId: "owner",
     label: "Cash",

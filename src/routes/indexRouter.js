@@ -6,6 +6,7 @@ import { optionalAuth } from "../middleware/authMiddleware.js";
 import analyticsRouter from "./analytics.js";
 import transactionRouter from "./transaction.js";
 import balanceRouter from "./balance.js";
+import categoryRouter from "./category.js";
 import labRouter from "./lab.js";
 import { userRateLimiter } from "../middleware/rateLimiter.js";
 
@@ -16,6 +17,13 @@ router.use(
   optionalAuth,
   userRateLimiter,
   balanceRouter,
+);
+router.use(
+  "/categories",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  categoryRouter,
 );
 router.use(
   "/labs",

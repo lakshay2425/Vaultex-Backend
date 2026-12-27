@@ -400,11 +400,11 @@ test("free users can create at most three personal balances under concurrent req
   ]);
   try {
     const results = await Promise.all(
-      ["Travel", "Savings", "Emergency"].map((label) =>
+      ["Travel", "Savings", "Emergency", "Online"].map((label) =>
         balanceRepository.createForUser({ userId: "free-user", label }),
       ),
     );
-    assert.equal(results.filter((result) => result.balance).length, 2);
+    assert.equal(results.filter((result) => result.balance).length, 3);
     assert.equal(
       results.filter(
         (result) => result.errorCode === "PERSONAL_BALANCE_LIMIT_REACHED",

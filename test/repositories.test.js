@@ -18,6 +18,7 @@ test('PostgreSQL repositories preserve paise, identity, ownership, replay and to
  await userRepository.create({_id:'u2',name:'Other',role:'user',plan:'free'});
  assert.equal((await userRepository.findById('u1'))._id,'u1');
  assert.equal(await userRepository.create({_id:'u1',name:'Duplicate'}),null);
+ await database.insert(balances).values([{userId:'u1',key:'online',label:'Online'},{userId:'u2',key:'online',label:'Online'}]);
  const [ownerBalance]=await database.select().from(balances).where(eq(balances.userId,'u1'));
  const [otherBalance]=await database.select().from(balances).where(eq(balances.userId,'u2'));
  const input={balanceId:ownerBalance.id,userId:'u1',amount:1234,type:'income',date:new Date('2020-01-01'),category:'salary',idempotencyKey:'key'};

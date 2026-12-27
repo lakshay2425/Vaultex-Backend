@@ -37,7 +37,8 @@ export const updateTransactionService = async (
   const updateData = Object.fromEntries(
     Object.entries(payload).filter(
       ([k, v]) =>
-        ["amount", "category", "description"].includes(k) && v !== undefined,
+        ["amount", "category", "categoryId", "description"].includes(k) &&
+        v !== undefined,
     ),
   );
   if (!Object.keys(updateData).length)
@@ -51,6 +52,7 @@ export const updateTransactionService = async (
     userId,
     updateData,
   });
+  if (result?.errorType) return { success: false, ...result };
   if (!result)
     return {
       success: false,

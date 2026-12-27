@@ -48,7 +48,8 @@ const getCategory = async (tx, userId, value, requestKey) => {
         tx
             .select()
             .from(categories)
-            .where(and(eq(categories.userId, userId), eq(categories.key, key)));
+            .where(and(eq(categories.userId, userId), eq(categories.key, key)))
+            .for("key share");
 
     const [existing] = await find();
     if (existing) return existing.id;
@@ -85,6 +86,17 @@ const getCategory = async (tx, userId, value, requestKey) => {
             );
     }
     return created.id;
+};
+
+const findOwnedCategory = async (tx, userId, categoryId) => {
+    const [category] = await tx
+        .select({ id: categories.id })
+        .from(categories)
+        .where(
+            and(eq(categories.userId, userId), eq(categories.id, categoryId)),
+        )
+        .for("key share");
+    return category?.id ?? null;
 };
 
 const lockBalance = async (tx, userId, balanceId) => {
@@ -146,7 +158,9 @@ const hashInput = (i) =>
                 i.amount,
                 i.type,
                 i.date.toISOString(),
-                normalizeCategory(i.category).key,
+                i.categoryId
+                    ? ["categoryId", i.categoryId]
+                    : normalizeCategory(i.category).key,
                 i.description ?? null,
             ]),
         )
@@ -251,12 +265,25 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                         );
                         if (!r)
                             throw new Error("Missing idempotent transaction");
+
                         return {
                             transaction: view(r),
                             balancePaise: asPaiseNumber(b.balance),
                             replay: true,
                         };
                     }
+                    const selectedCategoryId = input.categoryId
+                        ? await findOwnedCategory(
+                              tx,
+                              input.userId,
+                              input.categoryId,
+                          )
+                        : null;
+                    if (input.categoryId && !selectedCategoryId)
+                        throw new TransactionRejected(
+                            404,
+                            "Category not found",
+                        );
                     const amount = BigInt(input.amount);
                     if (input.type === "expense" && b.balance < amount) {
                         // Roll back the newly claimed key as well as all writes.
@@ -265,12 +292,19 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                             "Insufficient balance for this expense transaction",
                         );
                     }
-                    const categoryId = await getCategory(
-                        tx,
-                        input.userId,
-                        input.category,
-                        input.idempotencyKey,
-                    );
+                    const categoryId =
+                        selectedCategoryId ??
+                        (await getCategory(
+                            tx,
+                            input.userId,
+                            input.category,
+                            input.idempotencyKey,
+                        ));
+                    if (!categoryId)
+                        throw new TransactionRejected(
+                            404,
+                            "Category not found",
+                        );
                     const [row] = await tx
                         .insert(transactions)
                         .values({
@@ -318,7 +352,19 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                     const changes = { updatedAt: new Date() };
                     if (updateData.description !== undefined)
                         changes.description = updateData.description;
-                    if (updateData.category !== undefined) {
+                    if (updateData.categoryId !== undefined) {
+                        const categoryId = await findOwnedCategory(
+                            tx,
+                            userId,
+                            updateData.categoryId,
+                        );
+                        if (!categoryId)
+                            return {
+                                errorType: 404,
+                                message: "Category not found",
+                            };
+                        changes.categoryId = categoryId;
+                    } else if (updateData.category !== undefined) {
                         const categoryId = await getCategory(
                             tx,
                             userId,
