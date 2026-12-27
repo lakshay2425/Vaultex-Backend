@@ -6,13 +6,22 @@ import {
   updateTransaction,
 } from "../controllers/transactions.js";
 import { validateTransactionId } from "../middleware/validateTransactionId.js";
-import { checkOwnerShip } from "../middleware/ownershipMiddleware.js";
+import {
+  checkBalanceOwnership,
+  checkOwnerShip,
+} from "../middleware/ownershipMiddleware.js";
 import { transactionRepository } from "../repositories/transaction.js";
+
+import { balanceRepository } from "../repositories/balance.js";
 
 const router = express.Router();
 
 router.get("/", getUserTransactions);
-router.post("/", createTransaction);
+router.post(
+  "/",
+  checkBalanceOwnership({ repository: balanceRepository }),
+  createTransaction,
+);
 router.patch(
   "/:transactionId",
   validateTransactionId({ paramName: "transactionId", type: "params" }),

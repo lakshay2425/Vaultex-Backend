@@ -97,3 +97,22 @@ Expected: the transaction is hard-deleted, the lab balance is reversed, and reus
 ## Personal balance limit
 
 For a free or missing-plan user, count the default `Online` balance as one. Create two more personal balances successfully; the next create must return HTTP `409` with code `PERSONAL_BALANCE_LIMIT_REACHED`. Concurrent create requests must not raise the final personal balance count above three. The lab balance is separate and does not count. A user with a paid plan is not subject to this three-balance cap.
+
+
+## Personal transaction balance locking
+
+Use GET /api/balances to select a UUIDv7 balance ID. POST /api/transactions requires that ID plus the paise and idempotency headers; it returns the actual balance label, ID and updated balancePaise. PATCH and DELETE derive the balance from the stored transaction, never from the body.
+
+- Missing/invalid balanceId returns 400; nonexistent or another user's balanceId returns 404.
+- Same balance + concurrent expenses cannot both spend the same funds. Requests wait rather than fail fast.
+- Different balances + different keys can proceed concurrently, with independent balance effects.
+- Same user/key with different balance IDs returns 409 for the losing request; identical retries return the existing transaction without incrementing twice.
+- Concurrent first use of the same category across balances creates one category, not duplicate rows or orphaned category idempotency records.
+- A failed expense rolls back its newly claimed key; retrying after adding funds works.
+- Concurrent edit/delete re-reads the active transaction after locking, so the balance effect is applied exactly once.
+- Lab transactions and lab balances remain separate; the three-personal-balance limit is still serialized at the user level.
+
+Use a disposable PostgreSQL database for the lock-contention test: hold an owned personal balance row with SELECT FOR UPDATE in a separate SQL transaction, then submit two distinct create requests on that row and a different balance row. Only the same-balance request should wait until COMMIT/ROLLBACK. Avoid using shared idempotency keys or a new shared category for this particular independence test.
+
+
+Run the multi-connection test against a disposable local PostgreSQL database using `VAULTEX_TEST_POSTGRES_URL=postgresql://... node --test test/personal-balance-locks.test.js`. The test requires CREATEDB and creates and cleans up its own isolated temporary database; without this explicit variable, the real PostgreSQL case is skipped.

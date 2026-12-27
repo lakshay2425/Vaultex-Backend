@@ -8,7 +8,7 @@ test('version gate blocks old money clients before mutation; accepts integer pai
     const app = express(); app.use(express.json()); let writes = 0;
     app.post('/api/transactions', requirePaiseContract, (req, res) => { const p = transactionSchema.safeParse(req.body); if (!p.success) return res.sendStatus(400); writes++; res.json({ amount: p.data.amount }); });
     const server = app.listen(0); await new Promise(resolve => server.once('listening', resolve));
-    const post = (amount, unit) => fetch('http://localhost:' + server.address().port + '/api/transactions', { method: 'POST', headers: { 'content-type': 'application/json', ...(unit ? { [moneyUnitHeader]: unit } : {}) }, body: JSON.stringify({ amount, type: 'income', date: '2020-01-01', category: 'Salary' }) });
+    const post = (amount, unit) => fetch('http://localhost:' + server.address().port + '/api/transactions', { method: 'POST', headers: { 'content-type': 'application/json', ...(unit ? { [moneyUnitHeader]: unit } : {}) }, body: JSON.stringify({ balanceId:'0190caa5-b680-7d7c-8d5e-4b3c2a190001', amount, type: 'income', date: '2020-01-01', category: 'Salary' }) });
 
     try {
         const old = await post(100); assert.equal(old.status, 409); assert.equal(writes, 0); assert.equal((await old.json()).code, 'MONEY_UNIT_UPDATE_REQUIRED');

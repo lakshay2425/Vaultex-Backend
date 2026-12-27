@@ -14,7 +14,6 @@ import {
   updateTransactionService,
 } from "../services/transaction.js";
 
-
 export const getUserTransactions = async (req, res, next) => {
   try {
     const userId = req.user.userId;
@@ -47,60 +46,66 @@ export const getUserTransactions = async (req, res, next) => {
   }
 };
 
-export const createTransaction = async (req, res, next) => {
-  try {
-    const idempotencyValidation = idempotencyHeaderSchema.safeParse({
-      idempotencyKey: req.headers["x-idempotency-key"],
-    });
-    if (!idempotencyValidation.success) {
-      return next(
-        createHttpError(400, "Missing or invalid x-idempotency-key header"),
+export const createTransactionHandler =
+  (transactionRepository) => async (req, res, next) => {
+    try {
+      const idempotencyValidation = idempotencyHeaderSchema.safeParse({
+        idempotencyKey: req.headers["x-idempotency-key"],
+      });
+      if (!idempotencyValidation.success) {
+        return next(
+          createHttpError(400, "Missing or invalid x-idempotency-key header"),
+        );
+      }
+      const idempotencyKey = idempotencyValidation.data.idempotencyKey;
+
+      const validatedData = transactionSchema.safeParse(req.body);
+      if (!validatedData.success) {
+        console.error("Validation errors:", validatedData.error.errors);
+        return next(createHttpError(400, "Invalid data"));
+      }
+
+      const userId = req.user.userId;
+      const transactionInfo = await createTransactionService(
+        {
+          userId,
+          idempotencyKey,
+          ...validatedData.data,
+          balanceId: req.balanceId,
+        },
+        {
+          transactionRepository,
+        },
       );
-    }
-    const idempotencyKey = idempotencyValidation.data.idempotencyKey;
 
-    const validatedData = transactionSchema.safeParse(req.body);
-    if (!validatedData.success) {
-      console.error("Validation errors:", validatedData.error.errors);
-      return next(createHttpError(400, "Invalid data"));
-    }
+      if (!transactionInfo.success) {
+        return next(
+          createHttpError(
+            transactionInfo.errorType || 500,
+            transactionInfo.message,
+          ),
+        );
+      }
 
-    const userId = req.user.userId;
-    const transactionInfo = await createTransactionService(
-      {
-        userId,
-        idempotencyKey,
-        ...validatedData.data,
-      },
-      {
-        transactionRepository,
-      },
-    );
-
-    if (!transactionInfo.success) {
-      return next(
-        createHttpError(
-          transactionInfo.errorType || 500,
+      if (transactionInfo.replay) {
+        return returnResponse(
           transactionInfo.message,
-        ),
-      );
-    }
+          res,
+          200,
+          transactionInfo.data,
+          { "Idempotency-Replay": "true" },
+        );
+      }
 
-    if (transactionInfo.replay) {
-      return returnResponse(
-        transactionInfo.message,
-        res,
-        200,
-        transactionInfo.data,
-        { "Idempotency-Replay": "true" },
-      );
+      returnResponse(transactionInfo.message, res, 201, transactionInfo.data);
+    } catch (error) {
+      next(error);
     }
+  };
 
-    returnResponse(transactionInfo.message, res, 201, transactionInfo.data);
-  } catch (error) {
-    next(error);
-  }
-};
+export const createTransaction = createTransactionHandler(
+  transactionRepository,
+);
 
 export const deleteTransaction = async (req, res, next) => {
   try {

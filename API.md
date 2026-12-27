@@ -202,24 +202,11 @@ Frontend should handle both `{ message }` and `{ error }` error bodies.
 
 **Frontend action:** show retry-later UI; optionally read `RateLimit-Reset`.
 
-### Resource lock (`409`)
+### Personal balance row locks
 
-Applies to **POST /transactions**, **PATCH /transactions/:id**, **DELETE /transactions/:id**, and **DELETE /transactions/lab** when another write for the same user is in progress.
+POST, PATCH and DELETE of normal transactions use PostgreSQL `SELECT ... FOR UPDATE` on the owned balance row, inside the database transaction. Competing writes to the same balance wait; writes to different balances can proceed independently unless they contend for a shared category or idempotency key. There is no per-user in-memory lock or fast-rejection mode.
 
-The server acquires the lock atomically at middleware entry (`acquireUserLock`):
-
-- If the user's cache status is already `processing` and the incoming write is a **different** operation / idempotency key → reject with `409`.
-- If `POST /transactions` arrives with the **same** `X-Idempotency-Key` as the in-flight create → allow through (same-key pass-through with validated payload hash comparison). Idempotency lookup / unique-index race in the create path returns `200` + `Idempotency-Replay: true`. Pass-through requests do not own or release the lock.
-- Otherwise status is set to `processing` (and `processingIdempotencyKey` is stored for creates) and released when the owner's HTTP response finishes (`res.finish`) or the connection closes (`res.close`).
-
-```json
-{
-  "message": "Please wait some moments before trying again.",
-  "errStack": ""
-}
-```
-
-**Frontend action:** wait ~300–1000ms and retry the same request. For creates, keep the same `X-Idempotency-Key` (same-key retries during an in-flight create should get a replay, not `409`).
+Create validates the requested balance ownership; edit/delete derive the balance from the existing transaction and re-read the active transaction after locking. The create key is unique by user, operation type and key, and its server-side payload hash includes the selected balance UUID. Identical retries return the existing record; changing the payload or balance with the same key returns 409. Failed writes roll back the idempotency record and all balance effects. Lab lock selection is separate.
 
 ---
 
@@ -377,7 +364,7 @@ Every created profile includes `name` (validated at the API layer and required i
 
 ## 7. Transactions
 
-All transaction endpoints are scoped to the authenticated user. Transactions return balanceId, balance (Online), categoryId and normalized category label. Category filters use lowercase trimmed keys. New transactions link to the user’s Online balance by default. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
+All transaction endpoints are scoped to the authenticated user. Transactions return the actual balanceId and balance label, categoryId and normalized category label. Category filters use lowercase trimmed keys. New personal transactions require the UUIDv7 of an owned balance from GET /api/balances. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
 
 ### Transaction object shape
 
@@ -484,7 +471,7 @@ Create a transaction. **Idempotent.**
 |---|---|
 | Auth | Required |
 | Rate limited | Yes |
-| Lock check | Yes (`409` if user write in progress) |
+| Lock check | Yes (wait for owned balance row lock) |
 | Content-Type | `application/json` |
 
 #### Headers
@@ -497,6 +484,7 @@ Create a transaction. **Idempotent.**
 
 ```json
 {
+  "balanceId": "0190caa5-b680-7d7c-8d5e-4b3c2a190002",
   "amount": 1500,
   "type": "income",
   "date": "2024-01-15",
@@ -507,6 +495,7 @@ Create a transaction. **Idempotent.**
 
 | Field | Type | Required | Rules |
 |---|---|---|---|
+| `balanceId` | UUIDv7 string | Yes | ID of a personal balance belonging to the authenticated user |
 | `amount` | `number` | Yes | Positive integer paise, max `100000000000`; strings and fractional paise rejected |
 | `type` | `string` | Yes | `"income"` or `"expense"` only |
 | `date` | ISO date string | Yes | Coerced to `Date`; **cannot be in the future** |
@@ -520,7 +509,10 @@ Create a transaction. **Idempotent.**
   "success": true,
   "message": "Transaction created successfully",
   "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
+  "balancePaise": 1500,
   "transactionData": {
+    "balanceId": "0190caa5-b680-7d7c-8d5e-4b3c2a190002",
+    "balance": "Online",
     "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
     "amount": 1500,
     "type": "income",
@@ -555,6 +547,7 @@ Idempotency-Replay: true
   "success": true,
   "message": "This transaction has already been processed",
   "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
+  "balancePaise": 1500,
   "transactionData": { }
 }
 ```
@@ -571,7 +564,9 @@ Idempotency-Replay: true
 | `400` | `{ "message": "Invalid data", "errStack": "" }` | Body fails Zod rules | Show field validation errors client-side using the rules table |
 | `400` | `{ "message": "Insufficient balance for this expense transaction", "errStack": "" }` | Expense larger than current balance | Show insufficient funds; allow user to add income or reduce amount. **Same idempotency key can be reused** after fixing (failed creates are not persisted as success) |
 | `400` / `401` | Auth errors | Cookie issues | Login |
-| `409` | `{ "message": "Please wait some moments before trying again.", "errStack": "" }` | User lock held | Wait + retry **same** key |
+| `400` | Missing or invalid balance ID | Missing/malformed UUIDv7 | Select a valid balance |
+| `404` | Balance not found | No owned balance matches the ID | Refresh balances |
+| `409` | Idempotency key reused with different input | Existing key but changed payload (including balance ID) | Use a new key only for a new user intent |
 | `429` | Rate limited | Too many calls | Retry later with **same** key if create not confirmed |
 | `500` | e.g. `Failed to record the transaction` / `Failed to check idempotency key` | Unexpected | If uncertain whether create succeeded, retry with **same** key |
 
@@ -620,7 +615,8 @@ All fields optional, but **at least one mutable field** must be present after va
 | `category` | Yes | Trimmed, 1–50 chars |
 | `description` | Yes | Optional field. When provided: trimmed, 1–500 chars. Omit / `null` / `""` are ignored (no update) |
 | `type` | **No** | Rejected by schema → `400 Invalid data` |
-| `date` | **No** | Rejected by schema → `400 Invalid data` |
+| `date` | **No** | Immutable |
+| `balanceId` | **No** | Immutable; derived from the stored transaction |
 
 #### Success `200`
 
@@ -656,7 +652,6 @@ All fields optional, but **at least one mutable field** must be present after va
 | `400` / `401` | Auth errors | Cookie issues | Login |
 | `403` | `{ "message": "You're unauthorized to perform this action", "errStack": "" }` | Not the owner | Show forbidden; refresh list |
 | `404` | `{ "message": "Transaction not found", "errStack": "" }` | Unknown id | Remove from UI / refresh |
-| `409` | Lock held | Concurrent write | Wait + retry |
 | `429` | Rate limited | Too many calls | Retry later |
 | `500` | e.g. `Failed to update the transaction record` | Unexpected | Error toast |
 
@@ -701,7 +696,6 @@ No transaction payload is returned.
 | `400` / `401` | Auth errors | Cookie issues | Login |
 | `403` | Not owner | Forbidden | Refresh list |
 | `404` | Not found | Unknown id | Refresh list |
-| `409` | Lock held | Concurrent write | Wait + retry |
 | `429` | Rate limited | Too many calls | Retry later |
 | `500` | e.g. `Failed to delete the transaction record` | Unexpected | Error toast |
 
@@ -873,7 +867,7 @@ Use this when wiring the client so nothing is missed.
 | `POST` | `/api/transactions` | Create (idempotent) |
 | `PATCH` | `/api/transactions/:transactionId` | Update owned txn |
 | `DELETE` | `/api/transactions/:transactionId` | Soft-delete owned txn |
-| `DELETE` | `/api/transactions/lab` | Bulk soft-delete lab demo txns |
+| `DELETE` | `/api/labs/transactions` | Hard-delete isolated lab transactions |
 | `GET` | `/api/analytics` | Totals + category breakdown |
 
 ### Out of scope on this backend

@@ -18,7 +18,8 @@ test('relational entities generate UUIDv7 IDs, preserve references and have shar
   const userId='opaque-auth-subject';
   const user=await userRepo.create({_id:userId,name:'Fixture',role:'user',plan:'free'});
   assert.equal(user._id,userId);assert.ok(user.createdAt instanceof Date);assert.ok(user.updatedAt instanceof Date);
-  const created=await repo.create({userId,amount:1000,type:'income',date:new Date('2020-01-01'),category:'Salary',idempotencyKey:'request-key-not-a-uuid'});
+  const [ownedBalance]=await database.select().from(balances).where(eq(balances.userId,userId));
+  const created=await repo.create({userId,balanceId:ownedBalance.id,amount:1000,type:'income',date:new Date('2020-01-01'),category:'Salary',idempotencyKey:'request-key-not-a-uuid'});
   const tx=created.transaction;
   assert.equal(tx.idempotencyKey,'request-key-not-a-uuid');
   assert.equal(version(tx._id),7);

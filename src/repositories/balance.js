@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "../config/postgres.js";
 import { balances, users } from "../schema/postgres.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
@@ -13,6 +13,15 @@ const toBalanceView = ({ id, userId, key, label, balance }) => ({
 });
 
 export const createBalanceRepository = ({ database, runDbOperation }) => ({
+  findById: (balanceId, userId) =>
+    runDbOperation(async () => {
+      const [row] = await database
+        .select({ id: balances.id })
+        .from(balances)
+        .where(and(eq(balances.id, balanceId), eq(balances.userId, userId)));
+      return row ?? null;
+    }, "Failed to fetch balance"),
+
   findForUser: (userId) =>
     runDbOperation(async () => {
       const rows = await database

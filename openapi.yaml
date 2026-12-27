@@ -1,13 +1,68 @@
 openapi: 3.1.0
 info:
-  title: Vaultex Balance and Lab API
+  title: Vaultex Transaction, Balance and Lab API
   version: 1.0.0
-  description: Personal balance and isolated lab endpoints. Monetary amounts use integer paise.
+  description: Personal transactions, balances and isolated lab endpoints. Monetary amounts use integer paise.
 servers:
   - url: /api
 security:
   - sessionCookie: []
 paths:
+  /transactions:
+    post:
+      summary: Create a personal transaction on an owned balance
+      description: Locks the selected balance row within a PostgreSQL transaction. Same-balance writes wait. Identical retries replay; a changed payload or balance with the same user-scoped key returns 409.
+      parameters:
+        - $ref: "#/components/parameters/MoneyUnit"
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalTransactionInput"
+      responses:
+        "201":
+          description: Created transaction and updated selected balance
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalTransactionResult"
+        "200":
+          description: Idempotent replay of the existing transaction with current selected balance
+          headers:
+            Idempotency-Replay:
+              schema:
+                type: string
+                const: "true"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalTransactionResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: Balance does not exist or is not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Idempotency payload mismatch or monetary contract mismatch
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/Error"
   /balances:
     get:
       summary: List personal balances
@@ -288,6 +343,78 @@ components:
         type: string
         const: paise
   schemas:
+    PersonalTransactionInput:
+      type: object
+      required: [balanceId, amount, type, date, category]
+      properties:
+        balanceId:
+          type: string
+          format: uuid
+          pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+          description: UUIDv7 of an owned personal balance from GET /api/balances.
+        amount:
+          type: integer
+          minimum: 1
+          maximum: 100000000000
+        type:
+          type: string
+          enum: [income, expense]
+        date:
+          type: string
+          format: date-time
+        category:
+          type: string
+          minLength: 1
+          maxLength: 50
+        description:
+          type: ["string", "null"]
+          maxLength: 500
+    PersonalTransactionResult:
+      type: object
+      required: [success, message, transactionID, transactionData, balancePaise]
+      properties:
+        success:
+          type: boolean
+          const: true
+        message:
+          type: string
+        transactionID:
+          type: string
+          format: uuid
+        balancePaise:
+          type: integer
+          format: int64
+          description: Current selected personal balance in paise at completion of the database transaction.
+        transactionData:
+          type: object
+          required: [_id, balanceId, balance, amount, category, categoryId, type, date, userId, idempotencyKey]
+          properties:
+            _id:
+              type: string
+              format: uuid
+            balanceId:
+              type: string
+              format: uuid
+            balance:
+              type: string
+            amount:
+              type: integer
+              format: int64
+            category:
+              type: string
+            categoryId:
+              type: string
+              format: uuid
+            type:
+              type: string
+              enum: [income, expense]
+            date:
+              type: string
+              format: date-time
+            userId:
+              type: string
+            idempotencyKey:
+              type: string
     PersonalBalance:
       type: object
       required: [id, userId, key, label, balance]

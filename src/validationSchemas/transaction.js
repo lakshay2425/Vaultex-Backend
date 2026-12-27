@@ -1,6 +1,16 @@
 import { z } from "zod";
 
+export const balanceIdSchema = z
+  .string()
+  .regex(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    "Invalid balance ID",
+  )
+  .transform((id) => id.toLowerCase());
+
 export const transactionSchema = z.object({
+  balanceId: balanceIdSchema,
+
   amount: z
     .number()
     .int("Amount must be integer paise")
@@ -37,6 +47,7 @@ export const transactionSchema = z.object({
 export const updateTransactionSchema = transactionSchema.partial().omit({
   type: true,
   date: true,
+  balanceId: true,
 });
 
 export const getTransactionsQuerySchema = z.object({

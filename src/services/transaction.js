@@ -25,6 +25,7 @@ export const createTransactionService = async (
     data: {
       transactionID: result.transaction._id,
       transactionData: result.transaction,
+      balancePaise: result.balancePaise,
     },
   };
 };
