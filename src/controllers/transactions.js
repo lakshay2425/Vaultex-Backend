@@ -7,10 +7,8 @@ import {
 } from "../validationSchemas/transaction.js";
 import { returnResponse } from "../utilis/returnResponse.js";
 import createHttpError from "http-errors";
-import { LAB_CATEGORIES } from "../constants/labCategories.js";
 import {
   createTransactionService,
-  deleteLabTransactionsService,
   deleteTransactionService,
   getUserTransactionsService,
   updateTransactionService,
@@ -99,32 +97,6 @@ export const createTransaction = async (req, res, next) => {
     }
 
     returnResponse(transactionInfo.message, res, 201, transactionInfo.data);
-  } catch (error) {
-    next(error);
-  }
-};
-
-export const deleteLabTransactions = async (req, res, next) => {
-  try {
-    const userId = req.user.userId;
-
-    const transactionInfo = await deleteLabTransactionsService(
-      { userId, labCategories: LAB_CATEGORIES },
-      {
-        transactionRepository,
-      },
-    );
-
-    if (!transactionInfo.success) {
-      return next(
-        createHttpError(
-          transactionInfo.errorType || 500,
-          transactionInfo.message,
-        ),
-      );
-    }
-
-    returnResponse(transactionInfo.message, res, 200, transactionInfo.data);
   } catch (error) {
     next(error);
   }

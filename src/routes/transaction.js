@@ -1,7 +1,6 @@
 import express from "express";
 import {
   createTransaction,
-  deleteLabTransactions,
   deleteTransaction,
   getUserTransactions,
   updateTransaction,
@@ -14,7 +13,6 @@ const router = express.Router();
 
 router.get("/", getUserTransactions);
 router.post("/", createTransaction);
-router.delete("/lab", deleteLabTransactions);
 router.patch(
   "/:transactionId",
   validateTransactionId({ paramName: "transactionId", type: "params" }),

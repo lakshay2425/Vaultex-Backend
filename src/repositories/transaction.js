@@ -296,59 +296,6 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
             "Failed to delete the transaction record",
         ),
 
-    softDeleteLabTransactions: ({ userId, labCategories, deletedAt }) =>
-        runDbOperation(
-            () =>
-                database.transaction(async (tx) => {
-                    if (!(await lockUser(tx, userId)))
-                        return { modifiedCount: 0, balance: 0 };
-                    const cat = await tx
-                        .select({ id: categories.id })
-                        .from(categories)
-                        .where(
-                            and(
-                                eq(categories.userId, userId),
-                                inArray(
-                                    categories.key,
-                                    labCategories.map((c) => normalizeCategory(c).key),
-                                ),
-                            ),
-                        );
-                    const rows = cat.length
-                        ? await tx
-                            .update(transactions)
-                            .set({ deletedAt, updatedAt: deletedAt })
-                            .where(
-                                and(
-                                    eq(transactions.userId, userId),
-                                    isNull(transactions.deletedAt),
-                                    inArray(
-                                        transactions.categoryId,
-                                        cat.map((c) => c.id),
-                                    ),
-                                ),
-                            )
-                            .returning()
-                        : [];
-                    const deltas = new Map();
-                    for (const r of rows)
-                        deltas.set(
-                            r.balanceId,
-                            (deltas.get(r.balanceId) ?? 0n) - sign(r.amount, r.type),
-                        );
-                    for (const [id, delta] of deltas) await adjustBalance(tx, id, delta);
-                    const [total] = await tx
-                        .select({ amount: sql`coalesce(sum(${balances.balance}),0)::text` })
-                        .from(balances)
-                        .where(eq(balances.userId, userId));
-                    return {
-                        modifiedCount: rows.length,
-                        balance: asPaiseNumber(total.amount),
-                    };
-                }),
-            "Failed to delete lab transactions",
-        ),
-
     getBalanceTotals: (userId) =>
         runDbOperation(
             async () =>

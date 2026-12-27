@@ -80,22 +80,3 @@ export const deleteTransactionService = async (
         message: "This transaction has already been deleted",
       };
 };
-
-export const deleteLabTransactionsService = async (
-  { userId, labCategories },
-  { transactionRepository },
-) => {
-  const { modifiedCount: deletedCount, balance } =
-    await transactionRepository.softDeleteLabTransactions({
-      userId,
-      labCategories,
-      deletedAt: new Date(),
-    });
-  return {
-    success: true,
-    message: deletedCount
-      ? "Lab transactions deleted successfully"
-      : "No lab transactions to delete",
-    data: { deletedCount, balance },
-  };
-};
