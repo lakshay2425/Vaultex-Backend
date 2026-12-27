@@ -28,8 +28,9 @@ export const createTransactionService = async (
     },
   };
 };
+
 export const updateTransactionService = async (
-  { userId, transaction, payload },
+  { userId, transactionId, payload },
   { transactionRepository },
 ) => {
   const updateData = Object.fromEntries(
@@ -45,7 +46,7 @@ export const updateTransactionService = async (
       message: "No valid fields provided for update",
     };
   const result = await transactionRepository.updateForUser({
-    transactionId: transaction._id,
+    transactionId,
     userId,
     updateData,
   });
@@ -61,13 +62,14 @@ export const updateTransactionService = async (
     data: { transactionID: result._id, transactionData: result },
   };
 };
+
 export const deleteTransactionService = async (
-  { transaction },
+  { transactionId, userId },
   { transactionRepository },
 ) => {
   const deleted = await transactionRepository.softDeleteForUser({
-    transactionId: transaction._id,
-    userId: transaction.userId,
+    transactionId,
+    userId,
     deletedAt: new Date(),
   });
   return deleted
@@ -78,6 +80,7 @@ export const deleteTransactionService = async (
         message: "This transaction has already been deleted",
       };
 };
+
 export const deleteLabTransactionsService = async (
   { userId, labCategories },
   { transactionRepository },

@@ -92,6 +92,9 @@ const blankLineAfterFunctions = {
 
 export default [
   {
+    ignores: ["**/node_modules/**", "**/dist/**", "**/build/**", "scripts/", "test/"],
+  },
+  {
     files: ["**/*.js"],
     plugins: {
       local: {

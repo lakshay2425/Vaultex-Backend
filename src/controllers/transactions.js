@@ -133,7 +133,7 @@ export const deleteLabTransactions = async (req, res, next) => {
 export const deleteTransaction = async (req, res, next) => {
   try {
     const transactionInfo = await deleteTransactionService(
-      { transaction: req.transaction },
+      { transactionId: req.transactionId, userId: req.user?.userId },
       {
         transactionRepository,
       },
@@ -164,7 +164,7 @@ export const updateTransaction = async (req, res, next) => {
     const transactionInfo = await updateTransactionService(
       {
         userId,
-        transaction: req.transaction,
+        transactionId: req.transactionId,
         payload: validatedData.data,
       },
       {

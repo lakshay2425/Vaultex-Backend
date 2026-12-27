@@ -11,6 +11,7 @@ export const createUserRepository = ({ database, runDbOperation }) => ({
       const [u] = await database.select().from(users).where(eq(users.id, id));
       return u ? serialize(u) : null;
     }, "Failed to find user from database"),
+  
   create: (payload) =>
     runDbOperation(
       () =>

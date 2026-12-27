@@ -21,7 +21,7 @@ export const checkOwnerShip = ({ repository, fieldToCheck }) => {
           createHttpError(403, "You're unauthorized to perform this action"),
         );
       }
-      req.transaction = transactionInfo;
+      req.transactionId = transactionId;
       next();
     } catch (error) {
       next(error);

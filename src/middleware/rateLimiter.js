@@ -10,6 +10,7 @@ export const userRateLimiter = rateLimit({
   keyGenerator: (req) => {
     return req.user?.userId;
   },
+  
   handler: (req, res, next) => {
     return next(
       createHttpError(429, "Too many requests. Please try again later."),
