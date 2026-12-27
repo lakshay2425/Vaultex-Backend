@@ -1,3 +1,5 @@
+> PostgreSQL branch: examples are integer paise unless explicitly converted; frontend must send/receive paise, and same-key/different-payload creates are rejected with 409. See [API.md](API.md).
+
 # Frontend Labs Spec — Idempotency & Concurrency Demos
 
 Use this document to implement a dedicated **Labs** section in the React frontend.  

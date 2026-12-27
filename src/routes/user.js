@@ -1,6 +1,6 @@
-import express from 'express';
-import { checkUserExists, createUserProfile } from '../controllers/user.js';
-import { optionalAuth } from '../middleware/authMiddleware.js';
+import express from "express";
+import { checkUserExists, createUserProfile } from "../controllers/user.js";
+import { optionalAuth } from "../middleware/authMiddleware.js";
 import { userRateLimiter } from "../middleware/rateLimiter.js";
 
 const router = express.Router();

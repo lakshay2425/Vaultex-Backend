@@ -1,111 +1,483 @@
-import { transactionModel } from "../schema/transaction.js";
+import { createHash } from "node:crypto";
+import { and, eq, isNull, desc, sql } from "drizzle-orm";
+import { db } from "../config/postgres.js";
+import {
+    balances,
+    categories,
+    transactions,
+    idempotencyKeys,
+} from "../schema/postgres.js";
+import { normalizeCategory } from "../utilis/category.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
+import { asPaiseNumber } from "../utilis/paise.js";
+export { asPaiseNumber } from "../utilis/paise.js";
 
-const analyticsPipeline = (matchQuery) => [
-    { $match: matchQuery },
-    {
-        $facet: {
-            totals: [
-                {
-                    $group: {
-                        _id: null,
-                        totalIncome: { $sum: { $cond: [{ $eq: ["$type", "income"] }, "$amount", 0] } },
-                        totalExpense: { $sum: { $cond: [{ $eq: ["$type", "expense"] }, "$amount", 0] } },
-                        count: { $sum: 1 }
-                    }
-                },
-                { $project: { _id: 0 } }
-            ],
-            categoryBreakdown: [
-                {
-                    $group: {
-                        _id: "$category",
-                        netBalance: {
-                            $sum: {
-                                $cond: [
-                                    { $eq: ["$type", "income"] },
-                                    "$amount",
-                                    { $multiply: ["$amount", -1] }
-                                ]
-                            }
-                        }
-                    }
-                },
-                { $sort: { netBalance: -1 } }
-            ]
-        }
-    }
-];
+const sign = (amount, type) => (type === "income" ? amount : -amount);
 
-export const createTransactionRepository = ({ model, runDbOperation }) => ({
-    findByIdempotencyKey: (idempotencyKey) => runDbOperation(
-        () => model.findOne({ idempotencyKey }).lean(),
-        "Failed to check idempotency key"
-    ),
+const view = ({ transaction: t, category, balance, idempotencyKey }) => {
+    const { id, idempotencyKeyId, idempotencyType, amount, ...rest } = t;
+    return {
+        _id: id,
+        ...rest,
+        amount: asPaiseNumber(amount),
+        category,
+        balance,
+        idempotencyKey,
+    };
+};
 
-    findById: (transactionId) => runDbOperation(
-        () => model.findById(transactionId),
-        "Failed to retrive transaction record"
-    ),
-
-    findForUser: ({ userId, type, category }) => {
-        const matchQuery = { deletedAt: null, userId };
-        if (type) matchQuery.type = type;
-        if (category) matchQuery.category = category;
-
-        return runDbOperation(
-            () => model.find(matchQuery).sort({ date: -1 }).lean(),
-            "Failed to fetch transactions"
+const selectRows = (database) =>
+    database
+        .select({
+            transaction: transactions,
+            category: categories.label,
+            balance: balances.label,
+            idempotencyKey: idempotencyKeys.key,
+        })
+        .from(transactions)
+        .innerJoin(categories, eq(categories.id, transactions.categoryId))
+        .innerJoin(balances, eq(balances.id, transactions.balanceId))
+        .innerJoin(
+            idempotencyKeys,
+            eq(idempotencyKeys.id, transactions.idempotencyKeyId),
         );
-    },
 
-    create: (transactionDoc) => model.create(transactionDoc),
+const getCategory = async (tx, userId, value, requestKey) => {
+    const { key, label } = normalizeCategory(value);
+    const find = () =>
+        tx
+            .select()
+            .from(categories)
+            .where(and(eq(categories.userId, userId), eq(categories.key, key)));
 
-    updateForUser: ({ transactionId, userId, updateData }) => runDbOperation(
-        () => model.findOneAndUpdate(
-            { _id: transactionId, userId, deletedAt: null },
-            { $set: updateData },
-            { returnDocument: "after" }
+    const [existing] = await find();
+    if (existing) return existing.id;
+
+    // Different balance locks do not serialize category creation for this user.
+    // Only the winning insert creates a category idempotency record.
+    const [created] = await tx
+        .insert(categories)
+        .values({ userId, key, label })
+        .onConflictDoNothing({ target: [categories.userId, categories.key] })
+        .returning({ id: categories.id });
+    if (!created) {
+        const [winner] = await find();
+        if (!winner) throw new Error("Missing concurrently created category");
+        return winner.id;
+    }
+
+    if (requestKey !== undefined) {
+        const hash = createHash("sha256")
+            .update(JSON.stringify([key, label]))
+            .digest("hex");
+        const [categoryKey] = await tx
+            .insert(idempotencyKeys)
+            .values({ userId, key: requestKey, type: "category", hash })
+            .returning({ id: idempotencyKeys.id });
+        await tx
+            .update(categories)
+            .set({ idempotencyKeyId: categoryKey.id })
+            .where(
+                and(
+                    eq(categories.userId, userId),
+                    eq(categories.id, created.id),
+                ),
+            );
+    }
+    return created.id;
+};
+
+const lockBalance = async (tx, userId, balanceId) => {
+    const [balance] = await tx
+        .select()
+        .from(balances)
+        .where(and(eq(balances.userId, userId), eq(balances.id, balanceId)))
+        .for("update");
+    return balance;
+};
+
+const adjustBalance = async (tx, userId, id, delta) => {
+    const [b] = await tx
+        .update(balances)
+        .set({
+            balance: sql`${balances.balance} + ${delta.toString()}::bigint`,
+        })
+        .where(and(eq(balances.userId, userId), eq(balances.id, id)))
+        .returning({ balance: balances.balance });
+    return asPaiseNumber(b.balance);
+};
+
+const activeTransaction = (transactionId, userId) =>
+    and(
+        eq(transactions.id, transactionId),
+        eq(transactions.userId, userId),
+        isNull(transactions.deletedAt),
+    );
+
+// Balance IDs are immutable on PATCH. Determine the balance first, then
+// acquire its lock and re-read the current transaction under that lock.
+const lockTransactionBalance = async (tx, transactionId, userId) => {
+    const [ref] = await tx
+        .select({ balanceId: transactions.balanceId })
+        .from(transactions)
+        .where(activeTransaction(transactionId, userId));
+    if (!ref) return null;
+    const b = await lockBalance(tx, userId, ref.balanceId);
+    if (!b) return null;
+    const [old] = await tx
+        .select()
+        .from(transactions)
+        .where(activeTransaction(transactionId, userId));
+    return old ?? null;
+};
+
+class TransactionRejected extends Error {
+    constructor(errorType, message) {
+        super(message);
+        this.result = { errorType, message };
+    }
+}
+
+const hashInput = (i) =>
+    createHash("sha256")
+        .update(
+            JSON.stringify([
+                i.balanceId,
+                i.amount,
+                i.type,
+                i.date.toISOString(),
+                normalizeCategory(i.category).key,
+                i.description ?? null,
+            ]),
+        )
+        .digest("hex");
+
+export const createTransactionRepository = ({ database, runDbOperation }) => ({
+    findById: (id, userId) =>
+        runDbOperation(async () => {
+            const [r] = await selectRows(database).where(
+                and(
+                    eq(transactions.id, id),
+                    eq(transactions.userId, userId),
+                    isNull(transactions.deletedAt),
+                ),
+            );
+            return r ? view(r) : null;
+        }, "Failed to retrieve transaction record"),
+
+    findForUser: ({ userId, type, category }) =>
+        runDbOperation(
+            async () =>
+                (
+                    await selectRows(database)
+                        .where(
+                            and(
+                                eq(transactions.userId, userId),
+                                isNull(transactions.deletedAt),
+                                type ? eq(transactions.type, type) : undefined,
+                                category
+                                    ? eq(
+                                          categories.key,
+                                          normalizeCategory(category).key,
+                                      )
+                                    : undefined,
+                            ),
+                        )
+                        .orderBy(desc(transactions.date))
+                ).map(view),
+            "Failed to fetch transactions",
         ),
-        "Failed to update the transaction record"
-    ),
 
-    softDeleteForUser: ({ transactionId, userId, deletedAt }) => runDbOperation(
-        () => model.findOneAndUpdate(
-            { _id: transactionId, userId },
-            { $set: { deletedAt } },
-            { returnDocument: "after" }
+    create: (input) =>
+        runDbOperation(async () => {
+            try {
+                return await database.transaction(async (tx) => {
+                    const b = await lockBalance(
+                        tx,
+                        input.userId,
+                        input.balanceId,
+                    );
+                    if (!b)
+                        return { errorType: 404, message: "Balance not found" };
+                    const hash = hashInput({ ...input, balanceId: b.id });
+
+                    // The unique key is scoped to the user and operation, not the
+                    // balance. Atomically claim it even when two different
+                    // balances are locked. A loser reads the committed winner.
+                    const [key] = await tx
+                        .insert(idempotencyKeys)
+                        .values({
+                            userId: input.userId,
+                            key: input.idempotencyKey,
+                            type: "transaction",
+                            hash,
+                        })
+                        .onConflictDoNothing({
+                            target: [
+                                idempotencyKeys.userId,
+                                idempotencyKeys.type,
+                                idempotencyKeys.key,
+                            ],
+                        })
+                        .returning({ id: idempotencyKeys.id });
+                    if (!key) {
+                        const [existing] = await tx
+                            .select()
+                            .from(idempotencyKeys)
+                            .where(
+                                and(
+                                    eq(idempotencyKeys.userId, input.userId),
+                                    eq(
+                                        idempotencyKeys.key,
+                                        input.idempotencyKey,
+                                    ),
+                                    eq(idempotencyKeys.type, "transaction"),
+                                ),
+                            );
+                        if (!existing)
+                            throw new Error("Missing idempotency record");
+                        if (existing.hash !== hash) {
+                            return {
+                                errorType: 409,
+                                message:
+                                    "Idempotency key reused with different input",
+                            };
+                        }
+                        const [r] = await selectRows(tx).where(
+                            and(
+                                eq(transactions.userId, input.userId),
+                                eq(transactions.idempotencyKeyId, existing.id),
+                            ),
+                        );
+                        if (!r)
+                            throw new Error("Missing idempotent transaction");
+                        return {
+                            transaction: view(r),
+                            balancePaise: asPaiseNumber(b.balance),
+                            replay: true,
+                        };
+                    }
+                    const amount = BigInt(input.amount);
+                    if (input.type === "expense" && b.balance < amount) {
+                        // Roll back the newly claimed key as well as all writes.
+                        throw new TransactionRejected(
+                            400,
+                            "Insufficient balance for this expense transaction",
+                        );
+                    }
+                    const categoryId = await getCategory(
+                        tx,
+                        input.userId,
+                        input.category,
+                        input.idempotencyKey,
+                    );
+                    const [row] = await tx
+                        .insert(transactions)
+                        .values({
+                            userId: input.userId,
+                            balanceId: b.id,
+                            categoryId,
+                            idempotencyKeyId: key.id,
+                            amount,
+                            type: input.type,
+                            date: input.date,
+                            description: input.description,
+                        })
+                        .returning({ id: transactions.id });
+                    const balancePaise = await adjustBalance(
+                        tx,
+                        input.userId,
+                        b.id,
+                        sign(amount, input.type),
+                    );
+                    const [r] = await selectRows(tx).where(
+                        eq(transactions.id, row.id),
+                    );
+                    return {
+                        transaction: view(r),
+                        balancePaise,
+                        replay: false,
+                    };
+                });
+            } catch (error) {
+                if (error instanceof TransactionRejected) return error.result;
+                throw error;
+            }
+        }, "Failed to record the transaction"),
+
+    updateForUser: ({ transactionId, userId, updateData }) =>
+        runDbOperation(
+            () =>
+                database.transaction(async (tx) => {
+                    const old = await lockTransactionBalance(
+                        tx,
+                        transactionId,
+                        userId,
+                    );
+                    if (!old) return null;
+                    const changes = { updatedAt: new Date() };
+                    if (updateData.description !== undefined)
+                        changes.description = updateData.description;
+                    if (updateData.category !== undefined) {
+                        const categoryId = await getCategory(
+                            tx,
+                            userId,
+                            updateData.category,
+                        );
+                        changes.categoryId = categoryId;
+                    }
+                    if (updateData.amount !== undefined) {
+                        changes.amount = BigInt(updateData.amount);
+                        await adjustBalance(
+                            tx,
+                            userId,
+                            old.balanceId,
+                            sign(changes.amount - old.amount, old.type),
+                        );
+                    }
+                    await tx
+                        .update(transactions)
+                        .set(changes)
+                        .where(
+                            and(
+                                eq(transactions.id, transactionId),
+                                eq(transactions.userId, userId),
+                                isNull(transactions.deletedAt),
+                            ),
+                        );
+                    const [r] = await selectRows(tx).where(
+                        eq(transactions.id, transactionId),
+                    );
+                    return view(r);
+                }),
+            "Failed to update the transaction record",
         ),
-        "Failed to delete the transaction record"
-    ),
 
-    softDeleteLabTransactions: ({ userId, labCategories, deletedAt }) => runDbOperation(
-        () => model.updateMany(
-            {
-                userId,
-                deletedAt: null,
-                category: { $in: labCategories }
-            },
-            { $set: { deletedAt } }
+    softDeleteForUser: ({ transactionId, userId, deletedAt }) =>
+        runDbOperation(
+            () =>
+                database.transaction(async (tx) => {
+                    if (
+                        !(await lockTransactionBalance(
+                            tx,
+                            transactionId,
+                            userId,
+                        ))
+                    )
+                        return false;
+                    const [old] = await tx
+                        .update(transactions)
+                        .set({ deletedAt, updatedAt: deletedAt })
+                        .where(
+                            and(
+                                eq(transactions.id, transactionId),
+                                eq(transactions.userId, userId),
+                                isNull(transactions.deletedAt),
+                            ),
+                        )
+                        .returning({
+                            balanceId: transactions.balanceId,
+                            amount: transactions.amount,
+                            type: transactions.type,
+                        });
+                    if (!old) return false;
+                    await adjustBalance(
+                        tx,
+                        userId,
+                        old.balanceId,
+                        -sign(old.amount, old.type),
+                    );
+                    return true;
+                }),
+            "Failed to delete the transaction record",
         ),
-        "Failed to delete lab transactions"
-    ),
 
-    getBalanceTotals: (userId) => runDbOperation(
-        () => model.aggregate([
-            { $match: { userId, deletedAt: null } },
-            { $group: { _id: "$type", totalAmount: { $sum: "$amount" } } }
-        ]),
-        "Failed to fetch balance data"
-    ),
+    getBalanceTotals: (userId) =>
+        runDbOperation(
+            async () =>
+                (
+                    await database
+                        .select({
+                            _id: transactions.type,
+                            totalAmount: sql`sum(${transactions.amount})::text`,
+                        })
+                        .from(transactions)
+                        .where(
+                            and(
+                                eq(transactions.userId, userId),
+                                isNull(transactions.deletedAt),
+                            ),
+                        )
+                        .groupBy(transactions.type)
+                ).map((r) => ({
+                    ...r,
+                    totalAmount: asPaiseNumber(r.totalAmount),
+                })),
+            "Failed to fetch balance data",
+        ),
 
-    getAnalytics: (matchQuery) => runDbOperation(
-        () => model.aggregate(analyticsPipeline(matchQuery)),
-        "Failed to fetch analytics data"
-    )
+    getAnalytics: ({ userId }) =>
+        runDbOperation(async () => {
+            const rows = await database
+                .select({
+                    category: categories.label,
+                    type: transactions.type,
+                    amount: sql`sum(${transactions.amount})::text`,
+                    count: sql`count(*)::text`,
+                })
+                .from(transactions)
+                .innerJoin(
+                    categories,
+                    eq(categories.id, transactions.categoryId),
+                )
+                .where(
+                    and(
+                        eq(transactions.userId, userId),
+                        isNull(transactions.deletedAt),
+                    ),
+                )
+                .groupBy(categories.label, transactions.type);
+            let income = 0n,
+                expense = 0n,
+                count = 0n;
+            const categoryMap = new Map();
+            for (const r of rows) {
+                const n = BigInt(r.amount);
+                if (r.type === "income") income += n;
+                else expense += n;
+                count += BigInt(r.count);
+                categoryMap.set(
+                    r.category,
+                    (categoryMap.get(r.category) ?? 0n) + sign(n, r.type),
+                );
+            }
+            return [
+                {
+                    totals: [
+                        {
+                            totalIncome: asPaiseNumber(income),
+                            totalExpense: asPaiseNumber(expense),
+                            count: asPaiseNumber(count),
+                        },
+                    ],
+                    categoryBreakdown: [...categoryMap]
+                        .sort((a, b) =>
+                            a[1] === b[1]
+                                ? a[0].localeCompare(b[0])
+                                : a[1] > b[1]
+                                  ? -1
+                                  : 1,
+                        )
+                        .map(([_id, n]) => ({
+                            _id,
+                            netBalance: asPaiseNumber(n),
+                        })),
+                },
+            ];
+        }, "Failed to fetch analytics data"),
 });
 
 export const transactionRepository = createTransactionRepository({
-    model: transactionModel,
-    runDbOperation: dbOperation
+    database: db,
+    runDbOperation: dbOperation,
 });

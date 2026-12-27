@@ -1,4 +1,6 @@
-# Vaultex — API Contract (v1)
+# Vaultex — API Contract (v1, PostgreSQL branch)
+
+**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions and /analytics request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
 
 Use this document to build and integrate a React frontend against the evolved backend.
 
@@ -41,7 +43,7 @@ Authentication is handled by an **external auth service**. This backend only ver
 | Algorithm | `RS256` |
 | Issuer | `auth-service` |
 | JWKS | `https://authentication.lakshaymahajan.com/.well-known/jwks.json` |
-| Identity claim | `sub` — opaque string from the auth service (not a MongoDB ObjectId) |
+| Identity claim | `sub` — opaque string from the auth service (not a generated transaction UUID) |
 | Extra claim | `userInfo.userEmail` |
 | Mapped to request | `req.user = { userId: sub, email: userInfo.userEmail }` |
 
@@ -154,9 +156,9 @@ Built by `returnResponse`. Fields from the handler are merged at the **top level
 
 There is **no** `success: false` field on error responses from the global handler.
 
-### Exception: invalid ObjectId on PATCH/DELETE
+### Exception: invalid UUIDv7 transaction ID on PATCH/DELETE
 
-`validateObjectId` returns a different shape (not the global handler):
+`validateTransactionId` returns a different shape (not the global handler):
 
 ```json
 {
@@ -200,24 +202,11 @@ Frontend should handle both `{ message }` and `{ error }` error bodies.
 
 **Frontend action:** show retry-later UI; optionally read `RateLimit-Reset`.
 
-### Resource lock (`409`)
+### Personal balance row locks
 
-Applies to **POST /transactions**, **PATCH /transactions/:id**, **DELETE /transactions/:id**, and **DELETE /transactions/lab** when another write for the same user is in progress.
+POST, PATCH and DELETE of normal transactions use PostgreSQL `SELECT ... FOR UPDATE` on the owned balance row, inside the database transaction. Competing writes to the same balance wait; writes to different balances can proceed independently unless they contend for a shared category or idempotency key. There is no per-user in-memory lock or fast-rejection mode.
 
-The server acquires the lock atomically at middleware entry (`acquireUserLock`):
-
-- If the user's cache status is already `processing` and the incoming write is a **different** operation / idempotency key → reject with `409`.
-- If `POST /transactions` arrives with the **same** `X-Idempotency-Key` as the in-flight create → allow through (same-key pass-through). Idempotency lookup / unique-index race in the create path returns `200` + `Idempotency-Replay: true`. Pass-through requests do not own or release the lock.
-- Otherwise status is set to `processing` (and `processingIdempotencyKey` is stored for creates) and released when the owner's HTTP response finishes (`res.finish`) or the connection closes (`res.close`).
-
-```json
-{
-  "message": "Please wait some moments before trying again.",
-  "errStack": ""
-}
-```
-
-**Frontend action:** wait ~300–1000ms and retry the same request. For creates, keep the same `X-Idempotency-Key` (same-key retries during an in-flight create should get a replay, not `409`).
+Create validates the requested balance ownership; edit/delete derive the balance from the existing transaction and re-read the active transaction after locking. The create key is unique by user, operation type and key, and its server-side payload hash includes the selected balance UUID. Identical retries return the existing record; changing the payload or balance with the same key returns 409. Failed writes roll back the idempotency record and all balance effects. Lab lock selection is separate.
 
 ---
 
@@ -247,7 +236,8 @@ Unauthenticated. Not under `/api`.
 
 ```json
 {
-  "message": "Ok"
+  "message": "Ok",
+  "moneyUnit": "paise"
 }
 ```
 
@@ -374,13 +364,13 @@ Every created profile includes `name` (validated at the API layer and required i
 
 ## 7. Transactions
 
-All transaction endpoints are scoped to the authenticated user. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
+All transaction endpoints are scoped to the authenticated user. Transactions return the actual balanceId and balance label, categoryId and normalized category label. Category filters use lowercase trimmed keys. New personal transactions require the UUIDv7 of an owned balance from GET /api/balances. Soft-deleted rows (`deletedAt != null`) are excluded from list/analytics.
 
 ### Transaction object shape
 
 ```json
 {
-  "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "amount": 1500,
   "type": "income",
   "date": "2024-01-15T00:00:00.000Z",
@@ -399,7 +389,7 @@ All transaction endpoints are scoped to the authenticated user. Soft-deleted row
 | `type` | `"income"` \| `"expense"` — immutable after create |
 | `date` | Immutable after create |
 | `deletedAt` | `null` when active; ISO date when soft-deleted |
-| `idempotencyKey` | Set only on create; unique across all transactions |
+| `idempotencyKey` | Set only on create; unique per user and operation type (transaction); reuse with different validated payload returns 409 |
 
 ---
 
@@ -436,7 +426,7 @@ GET /api/transactions?type=income&category=Salary
   "message": "Transactions fetched successfully",
   "transactions": [
     {
-      "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+      "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
       "amount": 1500,
       "type": "income",
       "date": "2024-01-15T00:00:00.000Z",
@@ -481,7 +471,7 @@ Create a transaction. **Idempotent.**
 |---|---|
 | Auth | Required |
 | Rate limited | Yes |
-| Lock check | Yes (`409` if user write in progress) |
+| Lock check | Yes (wait for owned balance row lock) |
 | Content-Type | `application/json` |
 
 #### Headers
@@ -494,6 +484,7 @@ Create a transaction. **Idempotent.**
 
 ```json
 {
+  "balanceId": "0190caa5-b680-7d7c-8d5e-4b3c2a190002",
   "amount": 1500,
   "type": "income",
   "date": "2024-01-15",
@@ -504,7 +495,8 @@ Create a transaction. **Idempotent.**
 
 | Field | Type | Required | Rules |
 |---|---|---|---|
-| `amount` | `number` | Yes | `> 0`, max `1000000000`. Coerced from string if needed (e.g. `"12"` → `12`) |
+| `balanceId` | UUIDv7 string | Yes | ID of a personal balance belonging to the authenticated user |
+| `amount` | `number` | Yes | Positive integer paise, max `100000000000`; strings and fractional paise rejected |
 | `type` | `string` | Yes | `"income"` or `"expense"` only |
 | `date` | ISO date string | Yes | Coerced to `Date`; **cannot be in the future** |
 | `category` | `string` | Yes | Trimmed, 1–50 chars |
@@ -516,9 +508,12 @@ Create a transaction. **Idempotent.**
 {
   "success": true,
   "message": "Transaction created successfully",
-  "transactionID": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
+  "balancePaise": 1500,
   "transactionData": {
-    "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+    "balanceId": "0190caa5-b680-7d7c-8d5e-4b3c2a190002",
+    "balance": "Online",
+    "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
     "amount": 1500,
     "type": "income",
     "date": "2024-01-15T00:00:00.000Z",
@@ -551,7 +546,8 @@ Idempotency-Replay: true
 {
   "success": true,
   "message": "This transaction has already been processed",
-  "transactionID": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
+  "balancePaise": 1500,
   "transactionData": { }
 }
 ```
@@ -568,7 +564,9 @@ Idempotency-Replay: true
 | `400` | `{ "message": "Invalid data", "errStack": "" }` | Body fails Zod rules | Show field validation errors client-side using the rules table |
 | `400` | `{ "message": "Insufficient balance for this expense transaction", "errStack": "" }` | Expense larger than current balance | Show insufficient funds; allow user to add income or reduce amount. **Same idempotency key can be reused** after fixing (failed creates are not persisted as success) |
 | `400` / `401` | Auth errors | Cookie issues | Login |
-| `409` | `{ "message": "Please wait some moments before trying again.", "errStack": "" }` | User lock held | Wait + retry **same** key |
+| `400` | Missing or invalid balance ID | Missing/malformed UUIDv7 | Select a valid balance |
+| `404` | Balance not found | No owned balance matches the ID | Refresh balances |
+| `409` | Idempotency key reused with different input | Existing key but changed payload (including balance ID) | Use a new key only for a new user intent |
 | `429` | Rate limited | Too many calls | Retry later with **same** key if create not confirmed |
 | `500` | e.g. `Failed to record the transaction` / `Failed to check idempotency key` | Unexpected | If uncertain whether create succeeded, retry with **same** key |
 
@@ -597,7 +595,7 @@ Update a transaction owned by the authenticated user.
 
 | Param | Type | Required | Rules |
 |---|---|---|---|
-| `transactionId` | MongoDB ObjectId string | Yes | Valid ObjectId format |
+| `transactionId` | UUIDv7 transaction ID string | Yes | Valid UUIDv7 format |
 
 #### Request body
 
@@ -613,11 +611,12 @@ All fields optional, but **at least one mutable field** must be present after va
 
 | Field | Mutable | Rules |
 |---|---|---|
-| `amount` | Yes | Same as create: `> 0`, max `1000000000` |
+| `amount` | Yes | Same as create: `> 0`, max `100000000000` |
 | `category` | Yes | Trimmed, 1–50 chars |
 | `description` | Yes | Optional field. When provided: trimmed, 1–500 chars. Omit / `null` / `""` are ignored (no update) |
 | `type` | **No** | Rejected by schema → `400 Invalid data` |
-| `date` | **No** | Rejected by schema → `400 Invalid data` |
+| `date` | **No** | Immutable |
+| `balanceId` | **No** | Immutable; derived from the stored transaction |
 
 #### Success `200`
 
@@ -625,9 +624,9 @@ All fields optional, but **at least one mutable field** must be present after va
 {
   "success": true,
   "message": "Transaction updated successfully",
-  "transactionID": "64f1a2b3c4d5e6f7a8b9c0d1",
+  "transactionID": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
   "transactionData": {
-    "_id": "64f1a2b3c4d5e6f7a8b9c0d1",
+    "_id": "0190caa5-b680-7d7c-8d5e-4b3c2a190001",
     "amount": 2000,
     "type": "income",
     "date": "2024-01-15T00:00:00.000Z",
@@ -646,14 +645,13 @@ All fields optional, but **at least one mutable field** must be present after va
 
 | Status | Body | When | Frontend action |
 |---|---|---|---|
-| `400` | `{ "error": "Invalid Input" }` | `transactionId` not a valid ObjectId | Fix route param / navigation |
-| `400` | `{ "message": "Missing objectId", "errStack": "" }` | Param missing | Should not happen via normal routing |
+| `400` | `{ "error": "Invalid Input" }` | `transactionId` not a valid UUIDv7 | Fix route param / navigation |
+| `400` | `{ "message": "Missing transaction ID", "errStack": "" }` | Param missing | Should not happen via normal routing |
 | `400` | `{ "message": "Invalid data", "errStack": "" }` | Body fails Zod (incl. sending `type`/`date`) | Fix form |
 | `400` | `{ "message": "No valid fields provided for update", "errStack": "" }` | Empty / no allowed fields | Require at least one editable field |
 | `400` / `401` | Auth errors | Cookie issues | Login |
 | `403` | `{ "message": "You're unauthorized to perform this action", "errStack": "" }` | Not the owner | Show forbidden; refresh list |
 | `404` | `{ "message": "Transaction not found", "errStack": "" }` | Unknown id | Remove from UI / refresh |
-| `409` | Lock held | Concurrent write | Wait + retry |
 | `429` | Rate limited | Too many calls | Retry later |
 | `500` | e.g. `Failed to update the transaction record` | Unexpected | Error toast |
 
@@ -675,7 +673,7 @@ Soft-delete a transaction (`deletedAt` set to now). Never hard-deletes.
 
 | Param | Type | Required |
 |---|---|---|
-| `transactionId` | MongoDB ObjectId string | Yes |
+| `transactionId` | UUIDv7 transaction ID string | Yes |
 
 #### Success `200`
 
@@ -692,85 +690,72 @@ No transaction payload is returned.
 
 | Status | Body | When | Frontend action |
 |---|---|---|---|
-| `400` | `{ "error": "Invalid Input" }` | Invalid ObjectId | Fix param |
-| `400` | `{ "message": "Missing objectId", "errStack": "" }` | Missing param | Should not happen |
+| `400` | `{ "error": "Invalid Input" }` | Invalid UUIDv7 transaction ID | Fix param |
+| `400` | `{ "message": "Missing transaction ID", "errStack": "" }` | Missing param | Should not happen |
 | `400` | `{ "message": "This transaction has already been deleted", "errStack": "" }` | Already soft-deleted | Treat as deleted; refresh list |
 | `400` / `401` | Auth errors | Cookie issues | Login |
 | `403` | Not owner | Forbidden | Refresh list |
 | `404` | Not found | Unknown id | Refresh list |
-| `409` | Lock held | Concurrent write | Wait + retry |
 | `429` | Rate limited | Too many calls | Retry later |
 | `500` | e.g. `Failed to delete the transaction record` | Unexpected | Error toast |
 
 ---
 
-### 7.5 `DELETE /api/transactions/lab`
+### 7.5 Lab APIs
 
-Bulk soft-delete all **lab demo** transactions for the authenticated user. Real transactions (any other category) are never affected.
+Lab data is isolated from personal balances, transaction history, and analytics. Every route is scoped to the authenticated user and requires `X-Vaultex-Money-Unit: paise`. Lab transaction amounts are integer paise. There is intentionally no lab transaction-list endpoint.
 
-| Item | Value |
-|---|---|
-| Auth | Required |
-| Rate limited | Yes |
-| Ownership | Scoped to authenticated `userId` only |
-| Lock check | Yes |
-| Request body | None |
+#### `GET /api/labs/balance`
 
-#### Categories deleted
+Returns the authenticated user's shared lab balance in `data.balancePaise`. New users start with 1,000,000 paise (₹10,000). The Idempotency Lab and Concurrency Lab use this same balance.
 
-Only active rows (`deletedAt: null`) whose `category` is one of:
+#### `POST /api/labs/transactions`
 
-| Category | Typical source |
-|---|---|
-| `Idempotency Lab` | Idempotency Lab |
-| `Concurrency Lab` | Concurrency Lab |
-| `Concurrency Lab Seed` | Demo income before Concurrency Lab |
+Creates a lab transaction and adjusts the lab balance atomically.
 
-Defined in `src/constants/labCategories.js`.
+**Headers**
 
-#### Success `200` (transactions deleted)
+| Header | Required | Rules |
+|---|---|---|
+| `X-Idempotency-Key` | Yes | Reuse for retries of the same request. Scoped to this user. |
+| `X-Lab-Lock-Mode` | No | `wait` (default) or `nowait`; accepted only for category `Concurrency Lab`. |
+
+**Body**
 
 ```json
 {
-  "success": true,
-  "message": "Lab transactions deleted successfully",
-  "data": {
-    "deletedCount": 12,
-    "balance": 1500
-  }
+  "amount": 12500,
+  "type": "expense",
+  "date": "2026-01-20T12:00:00.000Z",
+  "category": "Concurrency Lab",
+  "description": "Concurrent purchase"
 }
 ```
 
-#### Success `200` (nothing to delete)
+`category` must be `Idempotency Lab`, `Concurrency Lab`, or `Concurrency Lab Seed`. A `Concurrency Lab Seed` income transaction adds simulated funds to the shared lab balance. It does not create or modify a personal balance.
 
-Idempotent — not an error:
+**Outcomes**
 
-```json
-{
-  "success": true,
-  "message": "No lab transactions to delete",
-  "data": {
-    "deletedCount": 0,
-    "balance": 1500
-  }
-}
-```
+- `201`: new transaction; `data` includes `transactionID`, `transactionData`, and `balancePaise`.
+- `200` with `Idempotency-Replay: true`: same user, key, and payload were already committed. The existing transaction is returned without a second balance update.
+- `409` with code `IDEMPOTENCY_PAYLOAD_MISMATCH`: the key was already used with a different payload. The balance is unchanged.
+- With `X-Lab-Lock-Mode: wait`, competing requests wait for the lab-balance row lock (the default).
+- With `X-Lab-Lock-Mode: nowait`, a locked balance returns `409` with code `LAB_LOCK_UNAVAILABLE`. This is distinct from an idempotency conflict.
+- Invalid lock modes, or using this header for another lab category, return `400`.
 
-| Field | Meaning |
-|---|---|
-| `data.deletedCount` | Number of rows soft-deleted in this request |
-| `data.balance` | User net balance after cleanup (income − expense, active rows only) |
+The payload hash is generated server-side from validated amount, type, date, category, and description. The unique `(user_id, idempotency_key)` constraint and row lock make concurrent retries safe.
 
-#### Failures
+#### `DELETE /api/labs/transactions/{labTransactionId}`
 
-| Status | Body | When | Frontend action |
-|---|---|---|---|
-| `400` / `401` | Auth errors | Cookie issues | Login |
-| `409` | Lock held | Concurrent write | Wait + retry |
-| `429` | Rate limited | Too many calls | Retry later |
-| `500` | e.g. `Failed to delete lab transactions` | Unexpected | Error toast |
+Hard-deletes one lab transaction belonging to the authenticated user, reverses its effect on the lab balance, and removes its idempotency history in the same database transaction. A transaction owned by another user is not exposed.
 
-**Frontend action:** show confirmation before calling; on success refresh transaction list and analytics.
+#### `DELETE /api/labs/transactions`
+
+Hard-deletes all lab transactions for the authenticated user and reverses their net balance effect atomically. The response contains `data.deletedCount` and `data.balancePaise`. Repeating the request when there are no lab transactions succeeds with a count of zero. Personal transactions are never affected.
+
+### 7.6 Personal balances
+
+`GET /api/balances` returns the authenticated user's personal balances. `POST /api/balances` creates a personal balance from `{ "label": "Travel" }`. Amounts are returned in paise. Users on a free or missing plan may have at most three personal balances, including the default Online balance; the separate lab balance does not count. The limit is checked while locking the user row in a database transaction. Paid plans are not subject to this cap.
 
 ---
 
@@ -882,7 +867,7 @@ Use this when wiring the client so nothing is missed.
 | `POST` | `/api/transactions` | Create (idempotent) |
 | `PATCH` | `/api/transactions/:transactionId` | Update owned txn |
 | `DELETE` | `/api/transactions/:transactionId` | Soft-delete owned txn |
-| `DELETE` | `/api/transactions/lab` | Bulk soft-delete lab demo txns |
+| `DELETE` | `/api/labs/transactions` | Hard-delete isolated lab transactions |
 | `GET` | `/api/analytics` | Totals + category breakdown |
 
 ### Out of scope on this backend
@@ -892,3 +877,6 @@ Use this when wiring the client so nothing is missed.
 - Pagination / sorting params beyond default date desc
 - File uploads
 - Webhooks
+
+### Idempotency keys and related resources
+All idempotency keys have a real SHA-256 hash. No historical keys are migrated. New transaction and category rows can share a client request key but are isolated by operation type and hash; an already-existing category creates no additional idempotency record. Category created through PATCH (which has no request key) retains a nullable reference.

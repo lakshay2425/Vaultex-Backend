@@ -1,49 +1,55 @@
 export const checkUserExistsService = async (input, dependencies) => {
-    const { userId } = input;
-    const { userRepository } = dependencies;
+  const { userId } = input;
+  const { userRepository } = dependencies;
 
-    const user = await userRepository.findById(userId);
+  const user = await userRepository.findById(userId);
 
-    return {
-        success: true,
-        exists: Boolean(user),
-        user: user || null
-    };
+  return {
+    success: true,
+    exists: Boolean(user),
+    user: user || null,
+  };
 };
 
 export const createUserProfileService = async (input, dependencies) => {
-    const { userId, name } = input;
-    const { userRepository } = dependencies;
+  const { userId, name } = input;
+  const { userRepository } = dependencies;
 
-    if (!name) {
-        return {
-            success: false,
-            status: 400,
-            message: "Name is required"
-        };
-    }
-
-    const existingUser = await userRepository.findById(userId);
-
-    if (existingUser) {
-        return {
-            success: false,
-            status: 409,
-            message: "User profile already exists"
-        };
-    }
-
-    const userPayload = {
-        _id: userId,
-        name,
-        role: "user",
-        plan: "free"
-    };
-
-    const newUser = await userRepository.create(userPayload);
-
+  if (!name) {
     return {
-        success: true,
-        user: newUser
+      success: false,
+      status: 400,
+      message: "Name is required",
     };
+  }
+
+  const existingUser = await userRepository.findById(userId);
+
+  if (existingUser) {
+    return {
+      success: false,
+      status: 409,
+      message: "User profile already exists",
+    };
+  }
+
+  const userPayload = {
+    _id: userId,
+    name,
+    role: "user",
+    plan: "free",
+  };
+
+  const newUser = await userRepository.create(userPayload);
+  if (!newUser)
+    return {
+      success: false,
+      status: 409,
+      message: "Failed to create user profile",
+    };
+
+  return {
+    success: true,
+    user: newUser,
+  };
 };
