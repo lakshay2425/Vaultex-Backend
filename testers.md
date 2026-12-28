@@ -138,6 +138,15 @@ Run the multi-connection test against a disposable local PostgreSQL database usi
 | Health / development Swagger | 200, JSON and UI available only in development |
 | Production docs and auth bypass | Docs/assets 404; missing login rejected |
 | Missing/invalid/expired login on protected routes | 400/401 |
+| Unauthenticated/invalid-token POST transaction, balance, category; PATCH transaction or balance | 400/401, no transaction, balance, category or idempotency row changes |
+| Successful create transaction / balance / category | 201; expected owned row and amount |
+| Same idempotency key and identical payload | 200, same transaction ID, replay header, no duplicate debit/credit |
+| Same idempotency key and different payload | 409, original transaction and balance unchanged |
+| Create transaction using another user's balance ID; update another user's balance | 404, no unauthorized changes |
+| Update another user's transaction | 404 |
+| Insufficient balance for expense | 400, no transaction or idempotency claim, balance unchanged |
+| Unsupported type (not income/expense) or zero/negative amount on create; negative amount on edit | 400 |
+| Edit an already soft-deleted transaction | 404, original amount/deletedAt and balance unchanged |
 | Create profile / duplicate / migrated profile | 201/409; new profiles have only lab balance; imported profiles retain Online balance |
 | Missing or invalid amount, balance ID, key; invalid category/date | 400 |
 | Nonexistent or other user's personal balance | 404 |
