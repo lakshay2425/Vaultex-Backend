@@ -175,3 +175,20 @@ Auth cryptographic verification, browser login and deployment still need staging
 - DELETE settings returns 204 when no references exist. Active and soft-deleted transaction references must return 409. Creation/deletion races must never create an orphaned reference.
 - POST/PATCH transaction accepts an owned categoryId. A foreign ID returns 404 and cannot change balances; changing categoryId for the same create key returns 409.
 - Run npm test for repository coverage. Set VAULTEX_TEST_POSTGRES_URL only to a disposable PostgreSQL server to exercise actual HTTP and multiple-connection races (each native test creates/cleans its own database).
+
+## Suggested transactions
+
+| Case | Expected |
+| --- | --- |
+| List, create, edit, delete own template | 200, 201, 200, 204; setting does not change balance |
+| Create template using owned transaction ID | 201, snapshot of active transaction fields |
+| Missing/invalid auth, missing key, malformed IDs/amount/type | 400/401; no writes |
+| Foreign balance, category, transaction or template; nonexistent UUIDv7 | 404; no cross-user read/write |
+| Create six; seventh via Settings or transaction checkbox | 409 SUGGESTED_TRANSACTION_LIMIT_REACHED; no ledger or key change |
+| Concurrent create via Settings and checkbox at five templates (native PostgreSQL) | Exactly one accepted; six total; losing transaction rolled back |
+| Same create key/payload even at six; changed payload | 200 replay / 409; no duplicate template |
+| Create actual transaction with checkbox | 201; ledger, balance and template committed atomically; replay 200 |
+| Use default / override amount | 201; today, correct amount and balance; template unchanged |
+| Retry same use after edit/delete; changed payload | Original transaction 200; 409 for changed selection |
+| Insufficient funds / invalid override | 400; no ledger/balance change |
+| Delete unused category or balance with template reference | 409; remove template first; then normal deletion rules apply |

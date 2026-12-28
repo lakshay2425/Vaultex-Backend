@@ -7,6 +7,7 @@ import {
 } from "../validationSchemas/transaction.js";
 import { returnResponse } from "../utilis/returnResponse.js";
 import createHttpError from "http-errors";
+import { createApiError } from "../utilis/apiError.js";
 import {
   createTransactionService,
   deleteTransactionService,
@@ -80,9 +81,10 @@ export const createTransactionHandler =
 
       if (!transactionInfo.success) {
         return next(
-          createHttpError(
+          createApiError(
             transactionInfo.errorType || 500,
             transactionInfo.message,
+            transactionInfo.errorCode,
           ),
         );
       }

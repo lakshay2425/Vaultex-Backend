@@ -13,6 +13,7 @@ import {
   balances,
   labTransactions,
   labBalances,
+  suggestedTransactions,
 } from "../src/schema/postgres.js";
 import { migrateUsers } from "../scripts/migrate-mongo-to-postgres.js";
 
@@ -57,6 +58,7 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
               "migrated",
               "unregistered",
               "settings",
+              "suggested",
               "lab-limited",
               "lab-other",
             ].includes(token)
@@ -182,6 +184,9 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
             "/api/users/profile",
             "/api/transactions",
             "/api/transactions/{transactionId}",
+            "/api/suggested-transactions",
+            "/api/suggested-transactions/{suggestedTransactionId}",
+            "/api/suggested-transactions/{suggestedTransactionId}/use",
             "/api/analytics",
             "/api/balances",
             "/api/balances/{balanceId}",
@@ -854,6 +859,114 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         );
       },
     );
+    await t.test("suggested transactions: template CRUD, ownership, cap, idempotency and ledger use", async () => {
+      const user = "suggested";
+      const path = "/api/suggested-transactions";
+      assert.equal((await get(path)).status, 400);
+      assert.equal((await post(path, { user: "expired", key: "bad", body: {} })).status, 401);
+      assert.equal((await post("/api/users/profile", { user, body: { name: user } })).status, 201);
+      const newBalance = await post("/api/balances", { user, body: { label: "Wallet", initialAmount: 10000 } });
+      const balanceId = newBalance.body.data.balance.id;
+      const newCategory = await post("/api/categories", { user, key: "metro-cat", body: { label: "Metro" } });
+      const categoryId = newCategory.body.data.category.id;
+      const spareBalance = (await post("/api/balances", { user, body: { label: "Spare" } })).body.data.balance.id;
+      const spareCategory = (await post("/api/categories", { user, key: "spare-cat", body: { label: "Spare" } })).body.data.category.id;
+      const otherBalance = await getOnline("alice");
+      const [otherCategory] = await database.select().from(categories).where(eq(categories.userId, "alice"));
+      const [otherTransaction] = await database.select().from(transactions).where(eq(transactions.userId, "alice"));
+      const input = { balanceId, categoryId, type: "expense", defaultAmount: 4800, description: "Metro fare" };
+      const createTemplate = (key, body = input) => post(path, { user, key, body });
+      const list = async () => (await get(path, { user })).body.data.suggestedTransactions;
+      const readBalance = async () => (await get("/api/balances", { user })).body.data.balances.find(b => b.id === balanceId).balance;
+      assert.equal((await list()).length, 0);
+      assert.equal((await createTemplate("bad-balance", { ...input, balanceId: "bad" })).status, 400);
+      assert.equal((await createTemplate("missing-balance", { ...input, balanceId: v7() })).status, 404);
+      assert.equal((await createTemplate("foreign-balance", { ...input, balanceId: otherBalance })).status, 404);
+      assert.equal((await createTemplate("foreign-category", { ...input, categoryId: otherCategory.id })).status, 404);
+      assert.equal((await createTemplate("invalid-source", { transactionId: "bad" })).status, 400);
+      assert.equal((await createTemplate("missing-source", { transactionId: v7() })).status, 404);
+      assert.equal((await createTemplate("foreign-source", { transactionId: otherTransaction.id })).status, 404);
+      assert.equal((await createTemplate("invalid-amount", { ...input, defaultAmount: 0 })).status, 400);
+      assert.equal((await post(path, { user, body: input })).status, 400);
+      const created = await createTemplate("first");
+      assert.equal(created.status, 201);
+      const template = created.body.data.suggestedTransaction;
+      const detail = path + "/" + template._id;
+      assert.equal(template.defaultAmount, 4800);
+      assert.equal(await readBalance(), 10000);
+      assert.equal((await createTemplate("first")).status, 200);
+      assert.equal((await createTemplate("first", { ...input, defaultAmount: 4700 })).status, 409);
+      assert.deepEqual((await get(path, { user: "alice" })).body.data.suggestedTransactions, []);
+      assert.equal((await patch(detail, { user: "alice", body: { defaultAmount: 100 } })).status, 404);
+      assert.equal((await del(detail, { user: "alice" })).status, 404);
+      assert.equal((await post(detail + "/use", { user: "alice", key: "foreign", body: {} })).status, 404);
+      assert.equal((await patch(detail, { user, body: { balanceId: otherBalance } })).status, 404);
+      assert.equal((await patch(detail, { user, body: { categoryId: otherCategory.id } })).status, 404);
+      assert.equal((await patch(path + "/bad", { user, body: { defaultAmount: 100 } })).status, 400);
+      const use = (key, body = {}) => post(detail + "/use", { user, key, body });
+      const same = await use("use-default");
+      assert.equal(same.status, 201);
+      assert.equal(same.body.transactionData.amount, 4800);
+      assert.ok(Math.abs(Date.now() - Date.parse(same.body.transactionData.date)) < 60000);
+      assert.equal(await readBalance(), 5200);
+      const changed = await use("use-override", { amount: 2000 });
+      assert.equal(changed.status, 201);
+      assert.equal(changed.body.transactionData.amount, 2000);
+      assert.equal(await readBalance(), 3200);
+      assert.equal((await list())[0].defaultAmount, 4800);
+      assert.equal((await use("insufficient")).status, 400);
+      assert.equal((await use("invalid-override", { amount: -1 })).status, 400);
+      assert.equal(await readBalance(), 3200);
+      assert.equal((await patch(detail, { user, body: { defaultAmount: 3000, description: null } })).status, 200);
+      assert.equal((await list())[0].description, null);
+      assert.equal((await use("use-default")).body.transactionID, same.body.transactionID);
+      assert.equal((await use("use-default", { amount: 4800 })).status, 409);
+      // Copy an existing owned transaction (including its original default).
+      const copied = await createTemplate("from-owned", { transactionId: same.body.transactionID });
+      assert.equal(copied.status, 201);
+      assert.equal(copied.body.data.suggestedTransaction.defaultAmount, 4800);
+      const fromCheckbox = await post("/api/transactions", { user, key: "checkbox", body: {
+        balanceId, categoryId, amount: 100, type: "income", date, description: "Saved", saveAsSuggested: true,
+      } });
+      assert.equal(fromCheckbox.status, 201);
+      assert.equal((await list()).length, 3);
+      const spare = await createTemplate("spare", { ...input, balanceId: spareBalance, categoryId: spareCategory });
+      assert.equal(spare.status, 201);
+      assert.equal((await del("/api/balances/" + spareBalance, { user })).body.code, "BALANCE_HAS_REFERENCES");
+      assert.equal((await del("/api/categories/" + spareCategory, { user })).body.code, "CATEGORY_HAS_REFERENCES");
+      for (let n = 0; n < 2; n++) assert.equal((await createTemplate("fill-" + n)).status, 201);
+      assert.equal((await list()).length, 6);
+      assert.equal((await createTemplate("over-limit")).body.code, "SUGGESTED_TRANSACTION_LIMIT_REACHED");
+      assert.equal((await createTemplate("first")).status, 200);
+      const checkboxBody = { balanceId, categoryId, amount: 100, type: "income", date, description: "Saved", saveAsSuggested: true };
+      const before = await readBalance();
+      assert.equal((await post("/api/transactions", { user, key: "at-cap", body: checkboxBody })).body.code, "SUGGESTED_TRANSACTION_LIMIT_REACHED");
+      assert.equal(await readBalance(), before);
+      assert.equal((await post("/api/transactions", { user, key: "checkbox", body: checkboxBody })).status, 200);
+      assert.equal((await post("/api/transactions", { user, key: "checkbox", body: { ...checkboxBody, saveAsSuggested: false } })).status, 409);
+      assert.equal((await list()).length, 6);
+      // The normal non-template create is still available at capacity.
+      const plain = await post("/api/transactions", { user, key: "plain-at-cap", body: {
+        ...checkboxBody, saveAsSuggested: false,
+      } });
+      assert.equal(plain.status, 201);
+      assert.equal((await list()).length, 6);
+      // Soft-deleted source transactions cannot produce new templates.
+      assert.equal((await del("/api/transactions/" + plain.body.transactionID, { user })).status, 200);
+      assert.equal(await readBalance(), before);
+      assert.equal((await del(detail, { user })).status, 204);
+      assert.equal((await use("use-default")).body.transactionID, same.body.transactionID);
+      assert.equal((await use("new-key-after-delete")).status, 404);
+      assert.equal((await createTemplate("deleted-source", { transactionId: plain.body.transactionID })).status, 404);
+      assert.equal((await createTemplate("first")).status, 409);
+      assert.equal((await del(detail, { user })).status, 404);
+      assert.equal((await del(path + "/" + spare.body.data.suggestedTransaction._id, { user })).status, 204);
+      assert.equal((await del("/api/balances/" + spareBalance, { user })).status, 204);
+      assert.equal((await del("/api/categories/" + spareCategory, { user })).status, 204);
+      const active = await database.select().from(suggestedTransactions).where(eq(suggestedTransactions.userId, user));
+      assert.equal(active.length, 4);
+      assert.equal(await readBalance(), before);
+    });
     await t.test(
       "settings CRUD, ownership, funded opening and category selection",
       async () => {

@@ -12,6 +12,7 @@ import {
 } from "../middleware/ownershipMiddleware.js";
 import { transactionRepository } from "../repositories/transaction.js";
 
+import { checkSuggestedTransactionLimit } from "../middleware/suggestedTransactionLimit.js";
 import { balanceRepository } from "../repositories/balance.js";
 
 const router = express.Router();
@@ -20,6 +21,7 @@ router.get("/", getUserTransactions);
 router.post(
   "/",
   checkBalanceOwnership({ repository: balanceRepository }),
+  checkSuggestedTransactionLimit({ onTransaction: true }),
   createTransaction,
 );
 router.patch(
