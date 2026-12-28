@@ -14,6 +14,8 @@ import {
   labTransactions,
   labBalances,
   suggestedTransactions,
+  occasions,
+  occasionEntries,
 } from "../src/schema/postgres.js";
 import { migrateUsers } from "../scripts/migrate-mongo-to-postgres.js";
 
@@ -59,6 +61,7 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
               "unregistered",
               "settings",
               "suggested",
+              "occasions",
               "lab-limited",
               "lab-other",
             ].includes(token)
@@ -184,6 +187,11 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
             "/api/users/profile",
             "/api/transactions",
             "/api/transactions/{transactionId}",
+            "/api/occasions",
+            "/api/occasions/{occasionId}",
+            "/api/occasions/{occasionId}/available-transactions",
+            "/api/occasions/{occasionId}/entries",
+            "/api/occasions/{occasionId}/entries/{transactionId}",
             "/api/suggested-transactions",
             "/api/suggested-transactions/{suggestedTransactionId}",
             "/api/suggested-transactions/{suggestedTransactionId}/use",
@@ -859,6 +867,127 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         );
       },
     );
+    await t.test("occasions: owned CRUD, large paginated memberships, search, atomic linking and ledger isolation", async () => {
+      const user = "occasions";
+      const path = "/api/occasions";
+      const payload = { occasionName: "Movie outing", happenedAt: "2026-01-01", description: "Tickets" };
+      assert.equal((await get(path)).status, 400);
+      assert.equal((await post(path, { user: "expired", key: "bad", body: payload })).status, 401);
+      assert.equal((await post("/api/users/profile", { user, body: { name: user } })).status, 201);
+      const makeOccasion = (key, body = payload, owner = user) => post(path, { user: owner, key, body });
+      assert.equal((await makeOccasion("no-profile", payload, "unregistered")).status, 404);
+      assert.equal((await makeOccasion("invalid-date", { ...payload, happenedAt: "2026-02-30" })).status, 400);
+      assert.equal((await makeOccasion("invalid-name", { ...payload, occasionName: "" })).status, 400);
+      assert.equal((await post(path, { user, body: payload })).status, 400);
+      const first = await makeOccasion("first");
+      assert.equal(first.status, 201);
+      const a = first.body.data.occasion;
+      assert.equal(a.transactionCount, 0);
+      assert.equal(a.totalExpensePaise, 0);
+      assert.equal((await makeOccasion("first")).status, 200);
+      assert.equal((await makeOccasion("first", { ...payload, occasionName: "Different" })).status, 409);
+      const b = (await makeOccasion("second")).body.data.occasion;
+      const foreign = (await makeOccasion("foreign", payload, "alice")).body.data.occasion;
+      const detail = path + "/" + a._id;
+      const bDetail = path + "/" + b._id;
+      const foreignDetail = path + "/" + foreign._id;
+      assert.equal((await get(detail, { user: "alice" })).status, 404);
+      assert.equal((await patch(detail, { user: "alice", body: { occasionName: "Oops" } })).status, 404);
+      assert.equal((await del(detail, { user: "alice" })).status, 404);
+      assert.equal((await get(path + "/malformed", { user })).status, 400);
+      assert.equal((await get(path + "/"+v7(), { user })).status, 404);
+      assert.equal((await get(path + "?limit=51", { user })).status, 400);
+      assert.equal((await get(path + "?cursor=invalid", { user })).status, 400);
+      assert.equal((await patch(detail, { user, body: { occasionName: "Weekend", happenedAt: "2026-01-02", description: "" } })).status, 200);
+      assert.equal((await get(detail, { user })).body.data.occasion.description, null);
+      // More than 20 occasions; pagination never returns duplicates or foreign rows.
+      for (let n=0; n<21; n++) assert.equal((await makeOccasion("extra-"+n, { ...payload, occasionName: "Extra "+n })).status, 201);
+      const list = (await get(path, { user })).body.data;
+      assert.equal(list.occasions.length, 20); assert.equal(list.hasMore, true);
+      const rest = (await get(path + "?cursor="+list.nextCursor, { user })).body.data;
+      assert.equal(rest.occasions.length, 3); assert.equal(rest.hasMore, false);
+      assert.equal(new Set([...list.occasions, ...rest.occasions].map(o=>o._id)).size, 23);
+
+      const balanceId = (await post("/api/balances", { user, body: { label: "Wallet", initialAmount: 1000000 } })).body.data.balance.id;
+      const categoryId = (await post("/api/categories", { user, key: "movie-category", body: { label: "Movie" } })).body.data.category.id;
+      const createEntry = (key, changes = {}) => post("/api/transactions", { user, key, body: {
+        balanceId, categoryId, amount: 1000, type: "expense", date, description: "Cinema", ...changes,
+      } });
+      const invalidLink = await createEntry("invalid-occasion", { occasionIds: [foreign._id] });
+      assert.equal(invalidLink.status, 404);
+      const linked = await createEntry("with-occasion", { occasionIds: [a._id, b._id, a._id] });
+      assert.equal(linked.status, 201);
+      const txnId = linked.body.transactionID;
+      assert.equal((await createEntry("with-occasion", { occasionIds: [b._id, a._id] })).status, 200);
+      assert.equal((await createEntry("with-occasion", { occasionIds: [b._id] })).status, 409);
+      const baseline = (await get("/api/balances", { user })).body.data.balances[0].balance;
+      const own = await createEntry("plain-entry", { description: "Metro before film" });
+      assert.equal(own.status, 201);
+      const ownId = own.body.transactionID;
+      const [foreignTxn] = await database.select().from(transactions).where(eq(transactions.userId, "alice"));
+      const add = (id, ids, owner=user) => post(path + "/" + id + "/entries", { user: owner, body: { transactionIds: ids } });
+      assert.equal((await add(a._id, ["bad"])).status, 400);
+      assert.equal((await add(a._id, [ownId, foreignTxn.id])).status, 404);
+      assert.equal((await add(a._id, [ownId, v7()])).status, 404);
+      assert.equal((await add(foreign._id, [ownId])).status, 404);
+      assert.equal((await add(a._id, [txnId], "alice")).status, 404);
+      assert.equal((await get(detail, { user })).body.data.occasion.transactionCount, 1);
+      const available = (await get(detail + "/available-transactions?query=metro", { user })).body.data;
+      assert.deepEqual(available.transactions.map(t=>t._id), [ownId]);
+      assert.equal((await get(foreignDetail + "/available-transactions", { user })).status, 404);
+      assert.equal((await add(a._id, [ownId, txnId, ownId])).body.data.addedCount, 1);
+      assert.equal((await add(a._id, [ownId, txnId])).body.data.alreadyLinkedCount, 2);
+      assert.equal((await get(detail + "/available-transactions?query=metro", { user })).body.data.transactions.length, 0);
+      assert.deepEqual((await get(bDetail + "/available-transactions?query=metro", { user })).body.data.transactions.map(t=>t._id), [ownId]);
+      assert.equal((await add(b._id, [ownId])).status, 200);
+      assert.equal((await del(detail + "/entries/" + foreignTxn.id, { user })).status, 404);
+      const afterLinks = (await get("/api/balances", { user })).body.data.balances[0].balance;
+      assert.equal(afterLinks, baseline - 1000);
+      // Seed 52 additional real entries through the normal repository, avoiding
+      // the HTTP rate limiter which is unrelated to the pagination assertion.
+      const { createTransactionRepository } = await import("../src/repositories/transaction.js");
+      const { dbOperation } = await import("../src/utilis/advanceFunctions.js");
+      const repo = createTransactionRepository({ database, runDbOperation: dbOperation });
+      const ids = [];
+      for (let n=0; n<52; n++) {
+        const entry = await repo.create({ userId: user, balanceId, categoryId, amount: 100,
+          type: "expense", date: new Date(date), idempotencyKey: "bulk-"+n, description: "Bulk film" });
+        ids.push(entry.transaction._id);
+      }
+      const selectable = (await get(detail + "/available-transactions?query=bulk&limit=50", { user })).body.data;
+      assert.equal(selectable.transactions.length, 50); assert.equal(selectable.hasMore, true);
+      const next = (await get(detail + "/available-transactions?query=bulk&limit=50&cursor="+selectable.nextCursor, { user })).body.data;
+      assert.equal(next.transactions.length, 2); assert.equal(next.hasMore, false);
+      assert.equal((await add(a._id, ids)).body.data.addedCount, 52);
+      const detailPage = (await get(detail + "?limit=50", { user })).body.data;
+      assert.equal(detailPage.occasion.transactionCount, 54);
+      assert.equal(detailPage.occasion.totalExpensePaise, 7200);
+      assert.equal(detailPage.occasion.totalIncomePaise, 0);
+      assert.equal(detailPage.transactions.length, 50);
+      const detailRest = (await get(detail + "?limit=50&cursor="+detailPage.nextCursor, { user })).body.data;
+      assert.equal(detailRest.transactions.length, 4);
+      assert.equal(detailRest.occasion.totalExpensePaise, 7200);
+      assert.equal(new Set([...detailPage.transactions,...detailRest.transactions].map(t=>t._id)).size,54);
+      // Soft-deletion excludes a linked record without deleting the membership.
+      assert.equal((await del("/api/transactions/"+ownId, { user })).status, 200);
+      assert.equal((await get(detail,{user})).body.data.occasion.totalExpensePaise, 6200);
+      assert.equal((await add(a._id,[ownId])).status,404);
+      assert.equal((await del(detail + "/entries/" + ownId,{user})).status,204);
+      assert.equal((await del(detail + "/entries/" + ownId,{user})).status,204);
+      assert.equal((await del(detail + "/entries/" + txnId,{user})).status,204);
+      const financialBefore = (await get("/api/balances",{user})).body.data.balances[0].balance;
+      const analyticsBefore = await get("/api/analytics",{user});
+      assert.equal((await del(detail,{user})).status,204);
+      assert.equal((await get(detail,{user})).status,404);
+      assert.equal((await makeOccasion("first")).status,409);
+      assert.equal((await createEntry("with-occasion",{occasionIds:[a._id,b._id]})).status,200);
+      assert.equal((await get(bDetail,{user})).body.data.occasion.transactionCount,1);
+      assert.equal((await get("/api/balances",{user})).body.data.balances[0].balance,financialBefore);
+      assert.deepEqual((await get("/api/analytics",{user})).body,analyticsBefore.body);
+      assert.equal((await database.select().from(occasionEntries).where(eq(occasionEntries.occasionId,a._id))).length,0);
+      assert.equal((await database.select().from(occasions).where(eq(occasions.userId,user))).length,22);
+    });
+
     await t.test("suggested transactions: template CRUD, ownership, cap, idempotency and ledger use", async () => {
       const user = "suggested";
       const path = "/api/suggested-transactions";

@@ -442,3 +442,63 @@ test(
     }
   },
 );
+
+test(
+  "real PostgreSQL: occasion idempotency and concurrent membership linking/deletion preserve ledger",
+  { skip: !postgresUrl, timeout: 30000 },
+  async () => {
+    const dbName = "vaultex_test_" + v7().replaceAll("-", "");
+    const admin = new pg.Pool({ connectionString: postgresUrl });
+    let pool;
+    try {
+      await admin.query(`CREATE DATABASE "${dbName}"`);
+      const testUrl = new URL(postgresUrl);
+      testUrl.pathname = "/" + dbName;
+      pool = new pg.Pool({ connectionString: testUrl.href,
+        options: "-c statement_timeout=10000", application_name: dbName, max: 8 });
+      const database = drizzlePg(pool);
+      await migratePg(database, { migrationsFolder: "./drizzle" });
+      const { repo, online, input, read } = await fixture(database);
+      const { createOccasionRepository } = await import("../src/repositories/occasion.js");
+      const occasions = createOccasionRepository({ database, runDbOperation: dbOperation });
+      const body = {
+        userId: "owner", idempotencyKey: "occasion-one",
+        occasionName: "Trip", happenedAt: new Date("2026-01-01"),
+      };
+      const results = await Promise.all([occasions.createForUser(body), occasions.createForUser(body)]);
+      assert.equal(results.filter(r=>r.replay).length,1);
+      const id = results[0].occasion._id;
+      assert.equal(results[1].occasion._id,id);
+      const second = await occasions.createForUser({ ...body, idempotencyKey:"occasion-two" });
+      const id2 = second.occasion._id;
+      const inputWithOccasions = { ...input, occasionIds: [id,id2] };
+      const txResults = await Promise.all([
+        repo.create(inputWithOccasions), repo.create({ ...inputWithOccasions, occasionIds:[id2,id,id] }),
+      ]);
+      assert.equal(txResults.filter(r=>r.replay).length,1);
+      assert.equal(txResults[0].transaction._id,txResults[1].transaction._id);
+      const txn = await repo.create({ ...input,idempotencyKey:"another" });
+      const txnId = txn.transaction._id;
+      const links = await Promise.all(Array.from({ length:5 },()=>occasions.addEntries({
+        userId:"owner",id,transactionIds:[txnId],
+      })));
+      assert.equal(links.reduce((n,r)=>n+r.addedCount,0),1);
+      assert.equal(links.reduce((n,r)=>n+r.alreadyLinkedCount,0),4);
+      assert.equal((await occasions.detailForUser({userId:"owner",id,limit:20})).occasion.transactionCount,2);
+      const race = await Promise.all([
+        occasions.addEntries({userId:"owner",id:id2,transactionIds:[txnId]}),
+        occasions.deleteForUser({userId:"owner",id:id2}),
+      ]);
+      assert.ok(race[0].addedCount === 1 || race[0].errorType === 404);
+      assert.equal(race[1].deleted,true);
+      assert.equal((await occasions.detailForUser({userId:"owner",id:id2,limit:20})).errorType,404);
+      assert.equal((await repo.create(inputWithOccasions)).replay,true);
+      assert.equal(await read(online.id),2000n);
+      assert.equal((await repo.findForUser({userId:"owner"})).length,2);
+    } finally {
+      if(pool) await pool.end();
+      await admin.query(`DROP DATABASE IF EXISTS "${dbName}"`);
+      await admin.end();
+    }
+  },
+);

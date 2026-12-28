@@ -8,6 +8,7 @@ import transactionRouter from "./transaction.js";
 import balanceRouter from "./balance.js";
 import categoryRouter from "./category.js";
 import suggestedTransactionRouter from "./suggested-transaction.js";
+import occasionRouter from "./occasion.js";
 import labRouter from "./lab.js";
 import { labRateLimiter, userRateLimiter } from "../middleware/rateLimiter.js";
 
@@ -46,6 +47,13 @@ router.use(
   optionalAuth,
   userRateLimiter,
   suggestedTransactionRouter,
+);
+router.use(
+  "/occasions",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  occasionRouter,
 );
 router.use(
   "/transactions",

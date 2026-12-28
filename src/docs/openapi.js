@@ -180,6 +180,7 @@ const txnPayload = {
       category: legacyCategory,
       description,
       saveAsSuggested: { type: "boolean", default: false },
+      occasionIds: { type: "array", maxItems: 100, items: uuid },
     },
     ["balanceId", "amount", "type", "date"],
   ),
@@ -210,6 +211,25 @@ const suggestedOperation = (operation) => moneyOperation({
   tags: ["Suggested Transactions"], ...operation,
 });
 
+const occasionFields = {
+  occasionName: { type: "string", minLength: 1, maxLength: 100 },
+  happenedAt: { type: "string", description: "YYYY-MM-DD or ISO date-time with timezone" },
+  description,
+};
+const occasionPayload = { ...object(occasionFields, ["occasionName", "happenedAt"]), additionalProperties: false };
+const occasionResult = dataEnvelope({ occasion: ref("Occasion") });
+const pageParams = [
+  { in: "query", name: "limit", schema: { type: "integer", minimum: 1, maximum: 50, default: 20 } },
+  { in: "query", name: "cursor", schema: uuid, description: "Pass nextCursor unchanged to fetch the next page." },
+];
+const pageFields = {
+  nextCursor: { ...uuid, nullable: true },
+  hasMore: { type: "boolean" },
+};
+const occasionOperation = (operation) => moneyOperation({ tags: ["Occasions"], ...operation });
+
+const occasionDetail = dataEnvelope({ occasion: ref("Occasion"),
+  transactions: { type: "array", items: ref("Transaction") }, ...pageFields });
 const editResult = envelope({
   transactionID: uuid,
   transactionData: ref("Transaction"),
@@ -240,6 +260,7 @@ export const openApiDocument = {
     "Categories",
     "Transactions",
     "Suggested Transactions",
+    "Occasions",
     "Analytics",
     "Labs",
   ].map((name) => ({ name })),
@@ -441,6 +462,66 @@ export const openApiDocument = {
         responses: { 201: moneyResponse("Created", txnResult), 200: moneyResponse("Idempotent replay", txnResult, replayHeaders) },
       }),
     },
+    "/api/occasions": {
+      get: occasionOperation({
+        summary: "List owned occasions with active transaction summaries",
+        parameters: pageParams,
+        responses: { 200: moneyResponse("Occasions",
+          dataEnvelope({ occasions: { type: "array", items: ref("Occasion") }, ...pageFields })) },
+      }),
+      post: occasionOperation({
+        summary: "Create an occasion",
+        description: "No user limit. Same user/type/key and validated input replays; changed input or replay of a deleted occasion returns 409.",
+        parameters: [idempotencyHeader], requestBody: occasionPayload,
+        responses: { 201: moneyResponse("Created", occasionResult), 200: moneyResponse("Idempotent replay", occasionResult, replayHeaders) },
+      }),
+    },
+    "/api/occasions/{occasionId}": {
+      get: occasionOperation({
+        summary: "Get an owned occasion and page of active linked transactions",
+        description: "Summary counts and totals include all active linked transactions, not just this page.",
+        parameters: [pathId("occasionId"), ...pageParams],
+        responses: { 200: moneyResponse("Occasion", occasionDetail) },
+      }),
+      patch: occasionOperation({
+        summary: "Update an owned occasion",
+        parameters: [pathId("occasionId")],
+        requestBody: { ...object(occasionFields, []), minProperties: 1, additionalProperties: false },
+        responses: { 200: moneyResponse("Updated", occasionResult) },
+      }),
+      delete: occasionOperation({
+        summary: "Delete an owned occasion and its membership links",
+        description: "Ledger transactions and balances are not affected.",
+        parameters: [pathId("occasionId")],
+        responses: { 204: deletedSetting },
+      }),
+    },
+    "/api/occasions/{occasionId}/available-transactions": {
+      get: occasionOperation({
+        summary: "Search eligible owned transactions not linked to this occasion",
+        description: "Matches description, category and balance labels, excludes soft-deleted entries and existing links for this occasion only.",
+        parameters: [pathId("occasionId"), ...pageParams,
+          { in: "query", name: "query", schema: { type: "string", maxLength: 200 } }],
+        responses: { 200: moneyResponse("Available transactions",
+          dataEnvelope({ transactions: { type: "array", items: ref("Transaction") }, ...pageFields })) },
+      }),
+    },
+    "/api/occasions/{occasionId}/entries": {
+      post: occasionOperation({
+        summary: "Link owned active transactions to an occasion",
+        description: "Atomic batch, maximum 100 IDs per request but no total membership limit. Duplicate pairs are safely skipped; missing, foreign or deleted transaction rejects the entire batch.",
+        parameters: [pathId("occasionId")],
+        requestBody: { ...object({ transactionIds: { type: "array", minItems: 1, maxItems: 100, items: uuid } }), additionalProperties: false },
+        responses: { 200: moneyResponse("Linked", dataEnvelope({ addedCount: { type: "integer" }, alreadyLinkedCount: { type: "integer" } })) },
+      }),
+    },
+    "/api/occasions/{occasionId}/entries/{transactionId}": {
+      delete: occasionOperation({
+        summary: "Remove a transaction membership without deleting its ledger entry",
+        parameters: [pathId("occasionId"), pathId("transactionId")],
+        responses: { 204: deletedSetting },
+      }),
+    },
     "/api/transactions": {
       get: moneyOperation({
         summary: "List own active transactions",
@@ -460,7 +541,7 @@ export const openApiDocument = {
       post: moneyOperation({
         summary: "Create a transaction on an owned balance",
         description:
-          "Select and lock the owned personal balance with FOR UPDATE. The idempotency hash includes balanceId and categoryId (or normalized legacy category text). Replays return the same transaction without another debit/credit; different payload or balance with same user-scoped key returns 409. Optional saveAsSuggested creates a template in the same transaction, with a six-template limit.",
+          "Select and lock the owned personal balance with FOR UPDATE. The idempotency hash includes balanceId and categoryId (or normalized legacy category text). Replays return the same transaction without another debit/credit; different payload or balance with same user-scoped key returns 409. Optional saveAsSuggested creates a template in the same transaction, with a six-template limit. Optional occasionIds links the newly created transaction to owned occasions atomically; order and duplicate IDs do not change its idempotency hash.",
         parameters: [idempotencyHeader],
         requestBody: txnPayload,
         responses: {
@@ -606,6 +687,11 @@ export const openApiDocument = {
         key: text,
         label: text,
         isInitialAmount: { type: "boolean" },
+      }),
+      Occasion: object({
+        _id: uuid, occasionName: text, happenedAt: date, description,
+        createdAt: date, updatedAt: date, transactionCount: { type: "integer" },
+        totalExpensePaise: moneyNum, totalIncomePaise: moneyNum,
       }),
       SuggestedTransaction: object({
         _id: uuid,

@@ -192,3 +192,21 @@ Auth cryptographic verification, browser login and deployment still need staging
 | Retry same use after edit/delete; changed payload | Original transaction 200; 409 for changed selection |
 | Insufficient funds / invalid override | 400; no ledger/balance change |
 | Delete unused category or balance with template reference | 409; remove template first; then normal deletion rules apply |
+
+## Occasions
+
+| Case | Expected |
+| --- | --- |
+| List/create/update/delete owned occasion | 200/201/200/204; single date, no per-user limit |
+| Create same key/payload, changed input, replay deleted occasion | 200 replay / 409 / 409; no duplicate or recreation |
+| Invalid ID/date/name/page/cursor, missing token/key | 400 or existing 401 token rejection |
+| Foreign occasion or nonexistent ID | 404 for detail, mutations and available picker |
+| Link batch with foreign/missing/deleted or malformed transaction | 404 / 400; entire batch unchanged |
+| Link duplicate IDs / existing memberships, repeat batch | 200, counts of added vs existing, one unique pair |
+| Same transaction linked to two occasions | Each occasion reflects record; global analytics and balance unchanged |
+| List beyond 20 occasions and detail/eligible list beyond 50 items | Stable cursor, no duplicates; full active summary independent of detail page |
+| Search available by description/category/balance | Owned active results, excludes existing links only for current occasion |
+| Transaction create with selected occasion IDs | Atomic ledger and membership writes; changed IDs with same key 409; retries no duplicate |
+| Delete a real linked transaction (soft delete) | Excluded from occasion count, totals and available items; unlink permissible |
+| Unlink/delete occasion | Keeps real transactions/balances; idempotent unlink for owned transaction |
+| Real PostgreSQL simultaneous occasion create, link and deletion | One idempotency replay, duplicate links skipped; no orphan links or false ledger changes |
