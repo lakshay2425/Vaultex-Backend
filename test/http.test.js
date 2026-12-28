@@ -28,6 +28,7 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
   const pg = new PGlite();
   const database = drizzle(pg);
   let server, base;
+  let healthFailure = false;
   try {
     await migrate(database, { migrationsFolder: "./drizzle" });
     // Import modules using the same resolved URLs as the app; only the database and JWT verifier are substituted.
@@ -35,6 +36,10 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
       namedExports: {
         db: database,
         connectToDatabase: async () => {},
+        checkDatabaseConnection: async () => {
+          if (healthFailure) throw new Error("sensitive DB error");
+          await database.execute(sql`SELECT 1`);
+        },
         closeDatabase: () => pg.close(),
       },
     });
@@ -142,6 +147,21 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         assert.equal(health.status, 200);
         assert.equal(health.body.moneyUnit, "paise");
         assert.equal(health.headers.get("x-vaultex-money-unit"), "paise");
+        assert.equal(health.headers.get("cache-control"), "no-store");
+        healthFailure = true;
+        const unavailable = await get("/health", { unit: null });
+        assert.equal(unavailable.status, 503);
+        assert.equal(unavailable.headers.get("cache-control"), "no-store");
+        assert.equal(unavailable.headers.get("x-vaultex-money-unit"), null);
+        assert.deepEqual(unavailable.body, { message: "Service unavailable" });
+        healthFailure = false;
+        app.locals.shuttingDown = true;
+        try {
+          assert.equal((await get("/health", { unit: null })).status, 503);
+        } finally {
+          app.locals.shuttingDown = false;
+        }
+        assert.equal((await get("/health", { unit: null })).status, 200);
         const ui = await get("/api-docs/");
         assert.equal(ui.status, 200);
         assert.match(ui.body, /Swagger UI/i);
@@ -149,6 +169,7 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         const spec = await get("/api-docs/openapi.json");
         assert.equal(spec.status, 200);
         assert.equal(spec.body.openapi, "3.0.3");
+        assert.ok(spec.body.paths["/health"].get.responses["503"]);
         assert.deepEqual(
           Object.keys(spec.body.paths).sort(),
           [

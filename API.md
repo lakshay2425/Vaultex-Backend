@@ -1,6 +1,6 @@
 # Vaultex — API Contract (v1, PostgreSQL branch)
 
-**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions, /analytics, /balances, /categories and /labs request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. GET /health returns moneyUnit: paise and the header for no-store preflight. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
+**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions, /analytics, /balances, /categories and /labs request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. A healthy GET /health returns moneyUnit: paise and the header for no-store preflight; a database outage or shutdown returns 503. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
 
 Use this document to build and integrate a React frontend against the evolved backend.
 
@@ -233,7 +233,7 @@ Create validates the requested balance ownership; edit/delete derive the balance
 
 ### `GET /health`
 
-Unauthenticated. Not under `/api`.
+Unauthenticated. Not under `/api`. Checks PostgreSQL using `SELECT 1` with a 2-second deadline and returns `Cache-Control: no-store`. A successful response also includes the existing `X-Vaultex-Money-Unit: paise` header.
 
 #### Success `200`
 
@@ -245,6 +245,14 @@ Unauthenticated. Not under `/api`.
 ```
 
 No `success` field.
+
+#### Unavailable `503`
+
+```json
+{"message":"Service unavailable"}
+```
+
+Returned on database connection/query failure, timeout, or server draining. Does not include database errors or connection details.
 
 ---
 
@@ -887,7 +895,7 @@ Use this when wiring the client so nothing is missed.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/health` | Liveness |
+| `GET` | `/health` | Database readiness and paise handshake |
 | `GET` | `/api/users/check` | Shadow profile exists? |
 | `POST` | `/api/users/profile` | Create shadow profile |
 | `GET/POST` | `/api/balances` | List/create personal balances |

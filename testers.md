@@ -13,6 +13,13 @@ npm test
 npm run lint
 ```
 
+## Health and shutdown
+
+- GET /health without login: a healthy PostgreSQL connection returns 200, the existing paise marker and `Cache-Control: no-store`.
+- In a disposable/local test environment only, stop or disconnect PostgreSQL after startup; the same route should return 503 with a generic message within about 2 seconds, then recover after reconnect. Never disrupt a deployed database.
+- Send SIGINT or SIGTERM to the Node process (container stops should forward directly to Node). Check new requests are refused or receive 503; in-flight requests finish before the pool closes. A stuck request or database close must not prevent exit after the 10-second total grace period.
+- `npm test` covers the HTTP response contract, timeout and signal paths using isolated fixtures.
+
 ## Request setup
 
 Use an authenticated session cookie and include the paise contract header on every balance or lab request:

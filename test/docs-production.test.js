@@ -7,5 +7,10 @@ test('production hides Swagger JSON, UI and assets and ignores dev auth bypass',
  try{
  for(const path of ['/api-docs','/api-docs/','/api-docs/openapi.json','/api-docs/swagger-ui.css','/api-docs/swagger-ui-bundle.js'])assert.equal((await fetch(base+path)).status,404,path);
  assert.equal((await fetch(base+'/api/transactions',{headers:{'X-Vaultex-Money-Unit':'paise'}})).status,400);
+ const health=await fetch(base+'/health');
+ assert.equal(health.status,503);
+ assert.equal(health.headers.get('cache-control'),'no-store');
+ assert.equal(health.headers.get('x-vaultex-money-unit'),null);
+ assert.deepEqual(await health.json(),{message:'Service unavailable'});
  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await closeDatabase();}
 });

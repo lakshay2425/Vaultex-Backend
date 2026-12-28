@@ -19,11 +19,11 @@ paths:
     get:
       tags:
       - Health
-      summary: Health and paise handshake
+      summary: Database readiness and paise handshake
       security: []
       responses:
         '200':
-          description: Application is running
+          description: Application and PostgreSQL are ready
           content:
             application/json:
               schema:
@@ -45,6 +45,18 @@ paths:
                 type: string
                 enum:
                 - paise
+        '503':
+          description: PostgreSQL is unavailable, the health check timed out or the application is draining
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Service unavailable
+                required:
+                - message
   /api/users/check:
     get:
       tags:

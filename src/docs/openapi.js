@@ -209,15 +209,19 @@ export const openApiDocument = {
     "/health": {
       get: {
         tags: ["Health"],
-        summary: "Health and paise handshake",
+        summary: "Database readiness and paise handshake",
         security: [],
         responses: {
           200: moneyResponse(
-            "Application is running",
+            "Application and PostgreSQL are ready",
             object({
               message: { type: "string", example: "Ok" },
               moneyUnit: { type: "string", enum: ["paise"] },
             }),
+          ),
+          503: response(
+            "PostgreSQL is unavailable, the health check timed out or the application is draining",
+            object({ message: { type: "string", example: "Service unavailable" } }),
           ),
         },
       },

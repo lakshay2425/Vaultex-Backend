@@ -36,7 +36,7 @@ GitHub must never call Coolify if lint, tests, build or registry publication fai
 | Lint | No `lint` script in PR #3 | Make lint mandatory; add/configure it before activation (PR #5 is planned to provide it) |
 | Build | No `build` script in PR #3; plain JavaScript runs directly | Use a meaningful syntax check here; once `build` is introduced, require it |
 | Docker build | File is **`Docker/Dockerfile`**, context is repository root | Make safe image changes below; never use dev Compose for production application deployment |
-| Health | `GET /health` returns `200 {message: "Ok"}` after initial DB connection | Add readiness + release identity; existing health route does not check ongoing dependency connectivity |
+| Health | `GET /health` checks PostgreSQL and returns `200 {message: "Ok", moneyUnit: "paise"}` or `503` if unavailable/draining | Add release identity and schema compatibility checks separately |
 | Shutdown | `server.js` starts listener and eviction timer, no explicit SIGTERM drain | Add graceful termination before rolling deploys |
 
 ### Image-publishing safety (blocking)
@@ -309,18 +309,18 @@ For an eligible **Docker Image** app with a working readiness check and Traefik 
 
 ## 7. Health, readiness, and graceful shutdown
 
-Keep `/health` as a cheap liveness endpoint. Add a separate `/readyz` that returns `200` and a JSON body such as `{"status":"ready","revision":"<build-commit-sha>"}` **only** once initialization has completed and essential dependencies/database schema are ready. Return `503` while starting, draining, or failing dependency checks. Use a bounded DB ping/query (MongoDB ping for PR #3, PostgreSQL `SELECT 1` plus compatible schema check after PR #4). Use a short deadline, no production data mutations, no secrets in response, and no redirects/login requirement. Check external auth/JWKS connectivity where necessary, without making a request to the auth provider on every high-frequency probe. Expose just the minimal readiness signal/revision.
+The PostgreSQL backend now uses `GET /health` as the readiness endpoint and existing frontend paise handshake. The server starts listening after database initialization, checks PostgreSQL with a bounded `SELECT 1` probe (2-second deadline), and returns `503` if the database cannot be reached or the server is draining. It makes no production data mutations, exposes no connection details, and requires no login. Release identity, schema compatibility checks, and any separate liveness route remain future enhancements; `SELECT 1` does not prove every dependency or table works.
 
-Configure Coolify's Healthcheck page for `HTTP GET /readyz`, port `3000`, expected status `200`, with an initial example of interval 10s, timeout 3s, retries 5, start period 30s; tune based on measured startup. For dashboard HTTP check install `curl` or `wget` in the *final* image. Alternatively use a CMD check or a Dockerfile healthcheck using Node 24, e.g.:
+Configure Coolify's Healthcheck page for `HTTP GET /health`, port `3000`, expected status `200`, with an initial example of interval 10s, timeout 3s, retries 5, start period 30s; tune based on measured startup. For dashboard HTTP check install `curl` or `wget` in the *final* image. Alternatively use a CMD check or a Dockerfile healthcheck using Node 24, e.g.:
 
 ```dockerfile
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=5 \
-  CMD node -e "fetch('http://127.0.0.1:3000/readyz',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:3000/health',{signal:AbortSignal.timeout(2800)}).then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"
 ```
 
 Only use browser-independent readiness internally; when dashboard Healthcheck is enabled it overrides the Dockerfile check for non-Compose applications. Validate the exact command in the candidate container.
 
-Handle `SIGTERM`/`SIGINT` in `server.js`: mark not-ready, stop accepting new HTTP requests, await in-flight requests (bounded), clear cache timers, close DB connections, exit. Configure Coolify's Stop Grace Period to exceed the measured worst-case drain (start at 30s and tune), and choose an appropriate Rolling update drain time (default 5s). Do not depend on the grace period alone to implement application shutdown. With rolling releases, both containers' database updates, idempotency, rate limits, queue workers and shared state must be concurrency-safe.
+On `SIGTERM`/`SIGINT`, `server.js` marks not-ready, stops accepting new HTTP requests, drains in-flight requests, and closes the PostgreSQL pool. The default total deadline is 10 seconds (`SHUTDOWN_TIMEOUT_MS` in milliseconds); the final portion is reserved for forced socket/pool cleanup. Graceful completion exits 0; failure or timeout exits 1. The runtime image starts Node directly so the existing exec entrypoint forwards container signals to the server. Configure Coolify's Stop Grace Period above the total deadline (start at 30s and tune), and choose an appropriate Rolling update drain time (default 5s). Do not depend on the grace period alone to implement application shutdown. With rolling releases, both containers' database updates, idempotency, rate limits, queue workers and shared state must be concurrency-safe.
 
 ## 8. Vaultex-specific staging and PostgreSQL migration
 
