@@ -139,6 +139,28 @@ const moneyOperation = ({
   responses: { ...errorResponses, ...responses },
 });
 
+const labOperation = ({ responses, ...operation }) =>
+  moneyOperation({
+    ...operation,
+    responses: {
+      429: moneyResponse(
+        "Lab rate limit exceeded: 80 authenticated requests across lab routes per two-hour window, including failed attempts and replays. Code: LAB_RATE_LIMIT_EXCEEDED.",
+        ref("Error"),
+        {
+          "Retry-After": {
+            schema: { type: "integer", minimum: 0 },
+            description: "Seconds until retry is allowed.",
+          },
+          "RateLimit-Limit": { schema: { type: "integer", example: 80 } },
+          "RateLimit-Remaining": { schema: { type: "integer", minimum: 0 } },
+          "RateLimit-Reset": { schema: { type: "integer", minimum: 0 } },
+          "RateLimit-Policy": { schema: { type: "string", example: "80;w=7200" } },
+        },
+      ),
+      ...responses,
+    },
+  });
+
 const categorySelector = {
   ...uuid,
   description: "UUIDv7 of an owned category",
@@ -446,7 +468,7 @@ export const openApiDocument = {
       }),
     },
     "/api/labs/balance": {
-      get: moneyOperation({
+      get: labOperation({
         tags: ["Labs"],
         summary: "Read shared simulated lab balance",
         description:
@@ -460,7 +482,7 @@ export const openApiDocument = {
       }),
     },
     "/api/labs/transactions": {
-      post: moneyOperation({
+      post: labOperation({
         tags: ["Labs"],
         summary: "Create isolated lab transaction",
         description:
@@ -472,7 +494,7 @@ export const openApiDocument = {
           200: moneyResponse("Idempotent replay", labResult, replayHeaders),
         },
       }),
-      delete: moneyOperation({
+      delete: labOperation({
         tags: ["Labs"],
         summary: "Hard-delete all owned lab transactions",
         description:
@@ -481,7 +503,7 @@ export const openApiDocument = {
       }),
     },
     "/api/labs/transactions/{labTransactionId}": {
-      delete: moneyOperation({
+      delete: labOperation({
         tags: ["Labs"],
         summary: "Hard-delete one owned lab transaction",
         parameters: [pathId("labTransactionId")],

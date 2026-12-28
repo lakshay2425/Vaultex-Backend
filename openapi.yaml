@@ -1659,11 +1659,38 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: Authenticated user rate limit exceeded
+          description: 'Lab rate limit exceeded: 80 authenticated requests across lab routes per two-hour window, including failed attempts and replays. Code: LAB_RATE_LIMIT_EXCEEDED.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                - paise
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 0
+              description: Seconds until retry is allowed.
+            RateLimit-Limit:
+              schema:
+                type: integer
+                example: 80
+            RateLimit-Remaining:
+              schema:
+                type: integer
+                minimum: 0
+            RateLimit-Reset:
+              schema:
+                type: integer
+                minimum: 0
+            RateLimit-Policy:
+              schema:
+                type: string
+                example: 80;w=7200
         '500':
           description: Unexpected server/database failure
           content:
@@ -1854,11 +1881,38 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: Authenticated user rate limit exceeded
+          description: 'Lab rate limit exceeded: 80 authenticated requests across lab routes per two-hour window, including failed attempts and replays. Code: LAB_RATE_LIMIT_EXCEEDED.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                - paise
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 0
+              description: Seconds until retry is allowed.
+            RateLimit-Limit:
+              schema:
+                type: integer
+                example: 80
+            RateLimit-Remaining:
+              schema:
+                type: integer
+                minimum: 0
+            RateLimit-Reset:
+              schema:
+                type: integer
+                minimum: 0
+            RateLimit-Policy:
+              schema:
+                type: string
+                example: 80;w=7200
         '500':
           description: Unexpected server/database failure
           content:
@@ -1919,11 +1973,38 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: Authenticated user rate limit exceeded
+          description: 'Lab rate limit exceeded: 80 authenticated requests across lab routes per two-hour window, including failed attempts and replays. Code: LAB_RATE_LIMIT_EXCEEDED.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                - paise
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 0
+              description: Seconds until retry is allowed.
+            RateLimit-Limit:
+              schema:
+                type: integer
+                example: 80
+            RateLimit-Remaining:
+              schema:
+                type: integer
+                minimum: 0
+            RateLimit-Reset:
+              schema:
+                type: integer
+                minimum: 0
+            RateLimit-Policy:
+              schema:
+                type: string
+                example: 80;w=7200
         '500':
           description: Unexpected server/database failure
           content:
@@ -1991,11 +2072,38 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: Authenticated user rate limit exceeded
+          description: 'Lab rate limit exceeded: 80 authenticated requests across lab routes per two-hour window, including failed attempts and replays. Code: LAB_RATE_LIMIT_EXCEEDED.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                - paise
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 0
+              description: Seconds until retry is allowed.
+            RateLimit-Limit:
+              schema:
+                type: integer
+                example: 80
+            RateLimit-Remaining:
+              schema:
+                type: integer
+                minimum: 0
+            RateLimit-Reset:
+              schema:
+                type: integer
+                minimum: 0
+            RateLimit-Policy:
+              schema:
+                type: string
+                example: 80;w=7200
         '500':
           description: Unexpected server/database failure
           content:

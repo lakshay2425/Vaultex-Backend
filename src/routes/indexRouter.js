@@ -8,7 +8,7 @@ import transactionRouter from "./transaction.js";
 import balanceRouter from "./balance.js";
 import categoryRouter from "./category.js";
 import labRouter from "./lab.js";
-import { userRateLimiter } from "../middleware/rateLimiter.js";
+import { labRateLimiter, userRateLimiter } from "../middleware/rateLimiter.js";
 
 router.use("/users", userRouter);
 router.use(
@@ -29,7 +29,7 @@ router.use(
   "/labs",
   requirePaiseContract,
   optionalAuth,
-  userRateLimiter,
+  labRateLimiter,
   labRouter,
 );
 router.use(

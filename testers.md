@@ -151,7 +151,8 @@ Run the multi-connection test against a disposable local PostgreSQL database usi
 | Lab identical and differing payload retries | 200 replay, 409 IDEMPOTENCY_PAYLOAD_MISMATCH |
 | Lab hard-delete, repeated clear and cross-owner delete | 204, 204, 404; no personal effect |
 | Forced database failure | 500 with safe message |
-| 100 successful requests, next request | 429, other user unaffected |
+| 100 successful general requests, next request | 429, other user unaffected |
+| 80 lab requests (mixed success, replay, validation failure, conflict), next request | 429 LAB_RATE_LIMIT_EXCEEDED with Retry-After; normal routes and another lab user unaffected |
 
 Auth cryptographic verification, browser login and deployment still need staging validation with test accounts.
 

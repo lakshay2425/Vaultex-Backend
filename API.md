@@ -186,10 +186,10 @@ Frontend should handle both `{ message }` and `{ error }` error bodies.
 
 ### Rate limiting
 
-- Applies to authenticated `/users`, `/transactions`, `/analytics` routes
-- Keyed by `userId`
-- Limit: **100 requests / 15 minutes**
-- Headers: standard rate-limit headers are enabled (`RateLimit-*`)
+- General routes (`/users`, `/transactions`, `/analytics`, `/balances`, `/categories`): **100 successful requests / 15 minutes** per authenticated user.
+- Lab routes (`/api/labs/*`): a separate **80 authenticated requests / two-hour fixed window** per user, shared across both labs and all lab methods. Failed requests and replays count.
+- The lab limiter returns HTTP 429 with code `LAB_RATE_LIMIT_EXCEEDED`, rate-limit headers, and `Retry-After` (seconds).
+- Both limiters use process-local memory; counters reset on restart and are not shared across replicas. Use a shared store if deploying multiple instances. The client-side run limits remain a UX safeguard.
 
 **Status:** `429`
 
@@ -716,7 +716,7 @@ No transaction payload is returned.
 
 ### 7.5 Lab APIs
 
-Lab data is isolated from personal balances, transaction history, and analytics. Every route is scoped to the authenticated user and requires `X-Vaultex-Money-Unit: paise`. Lab transaction amounts are integer paise. There is intentionally no lab transaction-list endpoint.
+Lab data is isolated from personal balances, transaction history, and analytics. Every route is scoped to the authenticated user and requires `X-Vaultex-Money-Unit: paise`. Lab transaction amounts are integer paise. There is intentionally no lab transaction-list endpoint. The separate server-side quota is 80 authenticated requests per two hours (including reads, deletes, invalid attempts, replays and lock/funds conflicts); the 81st request returns 429 with `Retry-After`. General API quota is unaffected.
 
 #### `GET /api/labs/balance`
 

@@ -57,6 +57,8 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
               "migrated",
               "unregistered",
               "settings",
+              "lab-limited",
+              "lab-other",
             ].includes(token)
           )
             throw new jwt.JsonWebTokenError("invalid");
@@ -170,6 +172,8 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         assert.equal(spec.status, 200);
         assert.equal(spec.body.openapi, "3.0.3");
         assert.ok(spec.body.paths["/health"].get.responses["503"]);
+        assert.match(spec.body.paths["/api/labs/transactions"].post.responses["429"].description, /80 authenticated requests/);
+        assert.ok(spec.body.paths["/api/labs/balance"].get.responses["429"].headers["Retry-After"]);
         assert.deepEqual(
           Object.keys(spec.body.paths).sort(),
           [
@@ -1021,6 +1025,39 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
           sql`alter table transactions_test_failure rename to transactions`,
         );
       }
+    });
+    await t.test("lab quota counts every admitted attempt and is independent of other routes and users", async () => {
+      const user = "lab-limited";
+      const options = { user };
+      assert.equal((await post("/api/users/profile", { user, body: { name: user } })).status, 201);
+      const first = await get("/api/labs/balance", options);
+      assert.equal(first.status, 200);
+      assert.equal(first.headers.get("ratelimit-limit"), "80");
+      assert.equal(first.headers.get("ratelimit-remaining"), "79");
+      assert.match(first.headers.get("ratelimit-policy"), /80;w=7200/);
+      assert.equal((await createLab(user, "quota-replay")).status, 201);
+      assert.equal((await createLab(user, "quota-replay")).status, 200);
+      assert.equal((await createLab(user, "quota-replay", { amount: 101 })).status, 409);
+      // 4 calls above + 76 admitted invalid requests = 80. The extra request
+      // must be rejected even when the final batch is concurrent.
+      const responses = await Promise.all(Array.from({ length: 77 }, () =>
+        post("/api/labs/transactions", { user, body: {} })
+      ));
+      assert.equal(responses.filter((r) => r.status === 400).length, 76);
+      assert.equal(responses.filter((r) => r.status === 429).length, 1);
+      const rejected = await get("/api/labs/balance", options);
+      assert.equal(rejected.status, 429);
+      assert.equal(rejected.body.code, "LAB_RATE_LIMIT_EXCEEDED");
+      assert.equal(rejected.headers.get("ratelimit-remaining"), "0");
+      assert.equal(rejected.headers.get("x-vaultex-money-unit"), "paise");
+      const retryAfter = Number(rejected.headers.get("retry-after"));
+      assert.ok(retryAfter > 0 && retryAfter <= 7200);
+      assert.equal((await del("/api/labs/transactions", options)).status, 429);
+      assert.equal((await get("/api/users/check", options)).status, 200);
+      assert.equal((await post("/api/users/profile", { user: "lab-other", body: { name: "Other" } })).status, 201);
+      const other = await get("/api/labs/balance", { user: "lab-other" });
+      assert.equal(other.status, 200);
+      assert.equal(other.headers.get("ratelimit-remaining"), "79");
     });
     await t.test(
       "100 successful requests per isolated user; next returns 429",

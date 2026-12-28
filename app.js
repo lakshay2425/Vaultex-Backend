@@ -14,7 +14,15 @@ const allowedOrigins = [config.get("AUTH_URL"), config.get("FRONTEND_URL")];
 app.use(cors({
     origin: allowedOrigins,
     credentials: true,
-    exposedHeaders: ['X-Vaultex-Money-Unit','Idempotency-Replay'],
+    exposedHeaders: [
+        'X-Vaultex-Money-Unit',
+        'Idempotency-Replay',
+        'RateLimit-Limit',
+        'RateLimit-Remaining',
+        'RateLimit-Reset',
+        'RateLimit-Policy',
+        'Retry-After',
+    ],
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
 }));
 
