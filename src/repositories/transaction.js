@@ -10,6 +10,7 @@ import {
 } from "../schema/postgres.js";
 import { SettingsRejected, owned, hashPayload } from "./settingsHelpers.js";
 import { lockSuggestedUser, assertSuggestedLimit, insertSuggested, findRequestKey } from "./suggestedHelpers.js";
+import { lockOwnedOccasions, insertOccasionEntries } from "./occasionHelpers.js";
 import { normalizeCategory } from "../utilis/category.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
 import { asPaiseNumber } from "../utilis/paise.js";
@@ -166,6 +167,7 @@ const hashInput = (i) =>
                     : normalizeCategory(i.category).key,
                 i.description ?? null,
                 ...(i.saveAsSuggested ? ["saveAsSuggested"] : []),
+                ...(i.occasionIds?.length ? [["occasions", [...new Set(i.occasionIds)].sort()]] : []),
             ]),
         )
         .digest("hex");
@@ -290,6 +292,7 @@ const createWithinTransaction = async (tx, input, requestHash) => {
             type: input.type, defaultAmount: input.amount, description: input.description,
         });
     }
+    if (input.occasionIds?.length) await insertOccasionEntries(tx, [...new Set(input.occasionIds)].sort().map((occasionId) => ({ userId: input.userId, occasionId, transactionId: row.id })));
     const balancePaise = await adjustBalance(
         tx,
         input.userId,
@@ -308,7 +311,7 @@ const createWithinTransaction = async (tx, input, requestHash) => {
 
 // Resolve an already committed use before consulting the mutable template.
 // This also preserves replay semantics if the template has been deleted.
-async function priorSuggestedUse(tx, userId, key, hash) {
+async function priorTransactionRequest(tx, userId, key, hash) {
     const existing = await findRequestKey(tx, userId, "transaction", key);
     if (!existing) return null;
     if (existing.hash !== hash) {
@@ -375,6 +378,23 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
     create: (input) =>
         createGuarded(database, runDbOperation, async (tx) => {
             if (input.saveAsSuggested) await lockSuggestedUser(tx, input.userId);
+            if (input.occasionIds?.length) {
+                const hash = hashInput(input);
+                const replay = await priorTransactionRequest(tx, input.userId, input.idempotencyKey, hash);
+                if (replay) return replay;
+                try {
+                    await lockOwnedOccasions(tx, input.userId, input.occasionIds);
+                } catch (error) {
+                    // A concurrent successful request may have been followed by
+                    // occasion deletion before this retry got its lock.
+                    if (error instanceof SettingsRejected) {
+                        const retry = await priorTransactionRequest(tx, input.userId, input.idempotencyKey, hash);
+                        if (retry) return retry;
+                    }
+                    throw error;
+                }
+                return createWithinTransaction(tx, input, hash);
+            }
             return createWithinTransaction(tx, input);
         }),
 
@@ -384,7 +404,7 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
             // taken by normal ledger writes unless saving a new template.
             await lockSuggestedUser(tx, userId);
             const hash = hashPayload(["use-suggested", id, amount ?? "default"]);
-            const replay = await priorSuggestedUse(tx, userId, idempotencyKey, hash);
+            const replay = await priorTransactionRequest(tx, userId, idempotencyKey, hash);
             if (replay) return replay;
             const [template] = await tx.select().from(suggestedTransactions)
                 .where(owned(suggestedTransactions, userId, id));

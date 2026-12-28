@@ -13,6 +13,7 @@ tags:
 - name: Categories
 - name: Transactions
 - name: Suggested Transactions
+- name: Occasions
 - name: Analytics
 - name: Labs
 paths:
@@ -1579,6 +1580,860 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/occasions:
+    get:
+      summary: List owned occasions with active transaction summaries
+      tags:
+        - Occasions
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - in: query
+          name: cursor
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: Pass nextCursor unchanged to fetch the next page.
+      responses:
+        '200':
+          description: Occasions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      occasions:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Occasion'
+                      nextCursor:
+                        type: string
+                        format: uuid
+                        pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+                        nullable: true
+                      hasMore:
+                        type: boolean
+                    required:
+                      - occasions
+                      - nextCursor
+                      - hasMore
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Create an occasion
+      tags:
+        - Occasions
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          description: Reuse the same key and validated payload for retries.
+      description: No user limit. Same user/type/key and validated input replays; changed input or replay of a deleted occasion returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                occasionName:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                happenedAt:
+                  type: string
+                  description: YYYY-MM-DD or ISO date-time with timezone
+                description:
+                  type: string
+                  maxLength: 500
+                  nullable: true
+              required:
+                - occasionName
+                - happenedAt
+              additionalProperties: false
+      responses:
+        '200':
+          description: Idempotent replay
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      occasion:
+                        $ref: '#/components/schemas/Occasion'
+                    required:
+                      - occasion
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+            Idempotency-Replay:
+              schema:
+                type: string
+                enum:
+                  - 'true'
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      occasion:
+                        $ref: '#/components/schemas/Occasion'
+                    required:
+                      - occasion
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/occasions/{occasionId}:
+    get:
+      summary: Get an owned occasion and page of active linked transactions
+      tags:
+        - Occasions
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: occasionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - in: query
+          name: cursor
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: Pass nextCursor unchanged to fetch the next page.
+      description: Summary counts and totals include all active linked transactions, not just this page.
+      responses:
+        '200':
+          description: Occasion
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      occasion:
+                        $ref: '#/components/schemas/Occasion'
+                      transactions:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Transaction'
+                      nextCursor:
+                        type: string
+                        format: uuid
+                        pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+                        nullable: true
+                      hasMore:
+                        type: boolean
+                    required:
+                      - occasion
+                      - transactions
+                      - nextCursor
+                      - hasMore
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      summary: Update an owned occasion
+      tags:
+        - Occasions
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: occasionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                occasionName:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                happenedAt:
+                  type: string
+                  description: YYYY-MM-DD or ISO date-time with timezone
+                description:
+                  type: string
+                  maxLength: 500
+                  nullable: true
+              required: []
+              minProperties: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      occasion:
+                        $ref: '#/components/schemas/Occasion'
+                    required:
+                      - occasion
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      summary: Delete an owned occasion and its membership links
+      tags:
+        - Occasions
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: occasionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+      description: Ledger transactions and balances are not affected.
+      responses:
+        '204':
+          description: Deleted; no response body
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/occasions/{occasionId}/available-transactions:
+    get:
+      summary: Search eligible owned transactions not linked to this occasion
+      tags:
+        - Occasions
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: occasionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - in: query
+          name: cursor
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: Pass nextCursor unchanged to fetch the next page.
+        - in: query
+          name: query
+          schema:
+            type: string
+            maxLength: 200
+      description: Matches description, category and balance labels, excludes soft-deleted entries and existing links for this occasion only.
+      responses:
+        '200':
+          description: Available transactions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      transactions:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Transaction'
+                      nextCursor:
+                        type: string
+                        format: uuid
+                        pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+                        nullable: true
+                      hasMore:
+                        type: boolean
+                    required:
+                      - transactions
+                      - nextCursor
+                      - hasMore
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/occasions/{occasionId}/entries:
+    post:
+      summary: Link owned active transactions to an occasion
+      tags:
+        - Occasions
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: occasionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+      description: Atomic batch, maximum 100 IDs per request but no total membership limit. Duplicate pairs are safely skipped; missing, foreign or deleted transaction rejects the entire batch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                transactionIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: string
+                    format: uuid
+                    pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+              required:
+                - transactionIds
+              additionalProperties: false
+      responses:
+        '200':
+          description: Linked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      addedCount:
+                        type: integer
+                      alreadyLinkedCount:
+                        type: integer
+                    required:
+                      - addedCount
+                      - alreadyLinkedCount
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/occasions/{occasionId}/entries/{transactionId}:
+    delete:
+      summary: Remove a transaction membership without deleting its ledger entry
+      tags:
+        - Occasions
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: occasionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+      responses:
+        '204':
+          description: Deleted; no response body
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/transactions:
     get:
       summary: List own active transactions
@@ -1691,7 +2546,7 @@ paths:
             minLength: 1
             maxLength: 255
           description: Reuse the same key and validated payload for retries.
-      description: Select and lock the owned personal balance with FOR UPDATE. The idempotency hash includes balanceId and categoryId (or normalized legacy category text). Replays return the same transaction without another debit/credit; different payload or balance with same user-scoped key returns 409. Optional saveAsSuggested creates a template in the same transaction, with a six-template limit.
+      description: Select and lock the owned personal balance with FOR UPDATE. The idempotency hash includes balanceId and categoryId (or normalized legacy category text). Replays return the same transaction without another debit/credit; different payload or balance with same user-scoped key returns 409. Optional saveAsSuggested creates a template in the same transaction, with a six-template limit. Optional occasionIds links the newly created transaction to owned occasions atomically; order and duplicate IDs do not change its idempotency hash.
       requestBody:
         required: true
         content:
@@ -1736,6 +2591,13 @@ paths:
                 saveAsSuggested:
                   type: boolean
                   default: false
+                occasionIds:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: string
+                    format: uuid
+                    pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
               required:
                 - balanceId
                 - amount
@@ -2797,6 +3659,48 @@ components:
       - key
       - label
       - isInitialAmount
+    Occasion:
+      type: object
+      properties:
+        _id:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        occasionName:
+          type: string
+        happenedAt:
+          type: string
+          format: date-time
+        description:
+          type: string
+          maxLength: 500
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        transactionCount:
+          type: integer
+        totalExpensePaise:
+          type: integer
+          format: int64
+          description: Integer paise, safe JSON number
+        totalIncomePaise:
+          type: integer
+          format: int64
+          description: Integer paise, safe JSON number
+      required:
+        - _id
+        - occasionName
+        - happenedAt
+        - description
+        - createdAt
+        - updatedAt
+        - transactionCount
+        - totalExpensePaise
+        - totalIncomePaise
     SuggestedTransaction:
       type: object
       properties:

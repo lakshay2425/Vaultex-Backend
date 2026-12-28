@@ -48,6 +48,7 @@ const transactionFields = z.object({
 
 export const transactionSchema = transactionFields.extend({
   saveAsSuggested: z.boolean().optional(),
+  occasionIds: z.array(balanceIdSchema).max(100).transform((ids) => [...new Set(ids)].sort()).optional(),
 }).refine(
   (value) => Boolean(value.categoryId) !== Boolean(value.category),
   "Provide exactly one of categoryId or category",
