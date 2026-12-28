@@ -28,6 +28,7 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
   const pg = new PGlite();
   const database = drizzle(pg);
   let server, base;
+  let healthFailure = false;
   try {
     await migrate(database, { migrationsFolder: "./drizzle" });
     // Import modules using the same resolved URLs as the app; only the database and JWT verifier are substituted.
@@ -35,6 +36,10 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
       namedExports: {
         db: database,
         connectToDatabase: async () => {},
+        checkDatabaseConnection: async () => {
+          if (healthFailure) throw new Error("sensitive DB error");
+          await database.execute(sql`SELECT 1`);
+        },
         closeDatabase: () => pg.close(),
       },
     });
@@ -52,6 +57,8 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
               "migrated",
               "unregistered",
               "settings",
+              "lab-limited",
+              "lab-other",
             ].includes(token)
           )
             throw new jwt.JsonWebTokenError("invalid");
@@ -142,6 +149,21 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         assert.equal(health.status, 200);
         assert.equal(health.body.moneyUnit, "paise");
         assert.equal(health.headers.get("x-vaultex-money-unit"), "paise");
+        assert.equal(health.headers.get("cache-control"), "no-store");
+        healthFailure = true;
+        const unavailable = await get("/health", { unit: null });
+        assert.equal(unavailable.status, 503);
+        assert.equal(unavailable.headers.get("cache-control"), "no-store");
+        assert.equal(unavailable.headers.get("x-vaultex-money-unit"), null);
+        assert.deepEqual(unavailable.body, { message: "Service unavailable" });
+        healthFailure = false;
+        app.locals.shuttingDown = true;
+        try {
+          assert.equal((await get("/health", { unit: null })).status, 503);
+        } finally {
+          app.locals.shuttingDown = false;
+        }
+        assert.equal((await get("/health", { unit: null })).status, 200);
         const ui = await get("/api-docs/");
         assert.equal(ui.status, 200);
         assert.match(ui.body, /Swagger UI/i);
@@ -149,6 +171,9 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         const spec = await get("/api-docs/openapi.json");
         assert.equal(spec.status, 200);
         assert.equal(spec.body.openapi, "3.0.3");
+        assert.ok(spec.body.paths["/health"].get.responses["503"]);
+        assert.match(spec.body.paths["/api/labs/transactions"].post.responses["429"].description, /80 authenticated requests/);
+        assert.ok(spec.body.paths["/api/labs/balance"].get.responses["429"].headers["Retry-After"]);
         assert.deepEqual(
           Object.keys(spec.body.paths).sort(),
           [
@@ -341,6 +366,31 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         assert.equal((await create("unregistered", "no-profile")).status, 404);
       },
     );
+    await t.test("unauthenticated and invalid-token mutations cannot write financial records", async () => {
+      const online = await getOnline("alice");
+      const [existing] = await database.select().from(transactions);
+      const snapshot = () => Promise.all([
+        database.select().from(transactions),
+        database.select().from(balances),
+        database.select().from(categories),
+        database.select().from(idempotencyKeys),
+      ]);
+      const before = await snapshot();
+      const mutations = [
+        ["POST", "/api/transactions", { key: "unauth-transaction", body: transaction({ balanceId: online }) }],
+        ["POST", "/api/balances", { body: { label: "Unauthenticated balance", initialAmount: 100 } }],
+        ["POST", "/api/categories", { key: "unauth-category", body: { label: "Unauthenticated category" } }],
+        ["PATCH", "/api/balances/" + online, { body: { label: "Unauthorized rename" } }],
+        ["PATCH", "/api/transactions/" + existing.id, { body: { amount: 100 } }],
+      ];
+      for (const [method, path, options] of mutations) {
+        const missing = await request(method, path, options);
+        assert.equal(missing.status, 400, method + " " + path + " missing auth");
+        const invalid = await request(method, path, { ...options, user: "invalid" });
+        assert.equal(invalid.status, 401, method + " " + path + " invalid auth");
+      }
+      assert.deepEqual(await snapshot(), before, "rejected authenticated boundary must not mutate records");
+    });
     await t.test(
       "create failure paths, typed idempotency, category reuse and paise",
       async () => {
@@ -357,21 +407,25 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
           ["fraction", { amount: 12.34 }],
           ["string", { amount: "1234" }],
           ["zero", { amount: 0 }],
+          ["negative", { amount: -1 }],
           ["enum", { type: "other" }],
           ["future", { date: "2999-01-01" }],
           ["category", { category: " " }],
           ["description", { description: "x".repeat(501) }],
         ])
           assert.equal((await create("alice", key, data)).status, 400, key);
-        assert.equal(
-          (
-            await create("alice", "insufficient", {
-              type: "expense",
-              amount: 1,
-            })
-          ).status,
-          400,
-        );
+        const insufficient = await create("alice", "insufficient", {
+          type: "expense",
+          amount: 1,
+        });
+        assert.equal(insufficient.status, 400);
+        assert.match(insufficient.body.message, /insufficient balance/i);
+        assert.equal((await get("/api/transactions", { user: "alice" })).body.transactions.length, 0);
+        const [unchangedBalance] = await database.select().from(balances)
+          .where(eq(balances.id, await getOnline("alice")));
+        assert.equal(unchangedBalance.balance, 0n);
+        assert.equal((await database.select().from(idempotencyKeys)
+          .where(eq(idempotencyKeys.userId, "alice"))).length, 0);
         const result = await create("alice", "income");
         assert.equal(result.status, 201);
         assert.equal(result.body.transactionData.amount, 10000);
@@ -383,10 +437,15 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         assert.equal(replay.status, 200);
         assert.equal(replay.headers.get("idempotency-replay"), "true");
         assert.equal(replay.body.transactionID, firstId);
-        assert.equal(
-          (await create("alice", "income", { amount: 999 })).status,
-          409,
-        );
+        const conflict = await create("alice", "income", { amount: 999 });
+        assert.equal(conflict.status, 409);
+        assert.match(conflict.body.message, /idempotency key reused with different input/i);
+        const afterRetries = await get("/api/transactions", { user: "alice" });
+        assert.equal(afterRetries.body.transactions.length, 1);
+        assert.equal(afterRetries.body.transactions[0].amount, 10000);
+        const [afterRetryBalance] = await database.select().from(balances)
+          .where(eq(balances.id, await getOnline("alice")));
+        assert.equal(afterRetryBalance.balance, 10000n);
         const keys = await database
           .select()
           .from(idempotencyKeys)
@@ -1000,6 +1059,39 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
           sql`alter table transactions_test_failure rename to transactions`,
         );
       }
+    });
+    await t.test("lab quota counts every admitted attempt and is independent of other routes and users", async () => {
+      const user = "lab-limited";
+      const options = { user };
+      assert.equal((await post("/api/users/profile", { user, body: { name: user } })).status, 201);
+      const first = await get("/api/labs/balance", options);
+      assert.equal(first.status, 200);
+      assert.equal(first.headers.get("ratelimit-limit"), "80");
+      assert.equal(first.headers.get("ratelimit-remaining"), "79");
+      assert.match(first.headers.get("ratelimit-policy"), /80;w=7200/);
+      assert.equal((await createLab(user, "quota-replay")).status, 201);
+      assert.equal((await createLab(user, "quota-replay")).status, 200);
+      assert.equal((await createLab(user, "quota-replay", { amount: 101 })).status, 409);
+      // 4 calls above + 76 admitted invalid requests = 80. The extra request
+      // must be rejected even when the final batch is concurrent.
+      const responses = await Promise.all(Array.from({ length: 77 }, () =>
+        post("/api/labs/transactions", { user, body: {} })
+      ));
+      assert.equal(responses.filter((r) => r.status === 400).length, 76);
+      assert.equal(responses.filter((r) => r.status === 429).length, 1);
+      const rejected = await get("/api/labs/balance", options);
+      assert.equal(rejected.status, 429);
+      assert.equal(rejected.body.code, "LAB_RATE_LIMIT_EXCEEDED");
+      assert.equal(rejected.headers.get("ratelimit-remaining"), "0");
+      assert.equal(rejected.headers.get("x-vaultex-money-unit"), "paise");
+      const retryAfter = Number(rejected.headers.get("retry-after"));
+      assert.ok(retryAfter > 0 && retryAfter <= 7200);
+      assert.equal((await del("/api/labs/transactions", options)).status, 429);
+      assert.equal((await get("/api/users/check", options)).status, 200);
+      assert.equal((await post("/api/users/profile", { user: "lab-other", body: { name: "Other" } })).status, 201);
+      const other = await get("/api/labs/balance", { user: "lab-other" });
+      assert.equal(other.status, 200);
+      assert.equal(other.headers.get("ratelimit-remaining"), "79");
     });
     await t.test(
       "100 successful requests per isolated user; next returns 429",

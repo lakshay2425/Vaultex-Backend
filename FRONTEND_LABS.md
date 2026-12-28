@@ -35,7 +35,9 @@ These are **demo / education** tools, not normal product flows. Protect them wit
 
 ---
 
-## 3. Hard rate limit (frontend-enforced)
+## 3. Rate limits (frontend and server)
+
+The backend separately enforces a per-user quota of 80 authenticated requests across all `/api/labs/*` routes in a two-hour fixed window. Every admitted lab attempt counts even if it returns an error or replay. It returns 429 with `LAB_RATE_LIMIT_EXCEEDED` and `Retry-After` when exhausted. The client-side run limits below remain in place; a read, funding request, retry or cleanup also consumes backend quota, so the server may reject requests before the local run budget is exhausted.
 
 Labs must not be freely spammable.
 
@@ -520,7 +522,6 @@ Use a **new** `X-Idempotency-Key` per seed click.
 
 - Backend queueing / waiting mutex
 - Redis / distributed locks
-- Changing API rate limits for labs
 - Auto-retrying all `409`s in a loop for the concurrency lab
 - Using these labs as load/performance benchmarks
 

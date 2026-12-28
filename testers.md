@@ -13,6 +13,13 @@ npm test
 npm run lint
 ```
 
+## Health and shutdown
+
+- GET /health without login: a healthy PostgreSQL connection returns 200, the existing paise marker and `Cache-Control: no-store`.
+- In a disposable/local test environment only, stop or disconnect PostgreSQL after startup; the same route should return 503 with a generic message within about 2 seconds, then recover after reconnect. Never disrupt a deployed database.
+- Send SIGINT or SIGTERM to the Node process (container stops should forward directly to Node). Check new requests are refused or receive 503; in-flight requests finish before the pool closes. A stuck request or database close must not prevent exit after the 10-second total grace period.
+- `npm test` covers the HTTP response contract, timeout and signal paths using isolated fixtures.
+
 ## Request setup
 
 Use an authenticated session cookie and include the paise contract header on every balance or lab request:
@@ -131,6 +138,15 @@ Run the multi-connection test against a disposable local PostgreSQL database usi
 | Health / development Swagger | 200, JSON and UI available only in development |
 | Production docs and auth bypass | Docs/assets 404; missing login rejected |
 | Missing/invalid/expired login on protected routes | 400/401 |
+| Unauthenticated/invalid-token POST transaction, balance, category; PATCH transaction or balance | 400/401, no transaction, balance, category or idempotency row changes |
+| Successful create transaction / balance / category | 201; expected owned row and amount |
+| Same idempotency key and identical payload | 200, same transaction ID, replay header, no duplicate debit/credit |
+| Same idempotency key and different payload | 409, original transaction and balance unchanged |
+| Create transaction using another user's balance ID; update another user's balance | 404, no unauthorized changes |
+| Update another user's transaction | 404 |
+| Insufficient balance for expense | 400, no transaction or idempotency claim, balance unchanged |
+| Unsupported type (not income/expense) or zero/negative amount on create; negative amount on edit | 400 |
+| Edit an already soft-deleted transaction | 404, original amount/deletedAt and balance unchanged |
 | Create profile / duplicate / migrated profile | 201/409; new profiles have only lab balance; imported profiles retain Online balance |
 | Missing or invalid amount, balance ID, key; invalid category/date | 400 |
 | Nonexistent or other user's personal balance | 404 |
@@ -144,7 +160,8 @@ Run the multi-connection test against a disposable local PostgreSQL database usi
 | Lab identical and differing payload retries | 200 replay, 409 IDEMPOTENCY_PAYLOAD_MISMATCH |
 | Lab hard-delete, repeated clear and cross-owner delete | 204, 204, 404; no personal effect |
 | Forced database failure | 500 with safe message |
-| 100 successful requests, next request | 429, other user unaffected |
+| 100 successful general requests, next request | 429, other user unaffected |
+| 80 lab requests (mixed success, replay, validation failure, conflict), next request | 429 LAB_RATE_LIMIT_EXCEEDED with Retry-After; normal routes and another lab user unaffected |
 
 Auth cryptographic verification, browser login and deployment still need staging validation with test accounts.
 

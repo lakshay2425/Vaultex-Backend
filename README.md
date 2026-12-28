@@ -32,7 +32,7 @@ The Drizzle migration creates the schema on an empty database; A repeatable user
 
 `npm test` runs isolated PGlite PostgreSQL repository tests; no external database required. `npm run db:generate` generates Drizzle migrations for schema changes.
 
-`GET /health` returns the application health response. Development-only `BYPASS_AUTH=true` assigns the fixed user ID `dev-bypass-user`; never enable in production. Create a shadow profile before writing transactions.
+`GET /health` checks PostgreSQL with a 2-second deadline, returns the existing paise handshake on success, or `503` while the database is unavailable or the server drains. On SIGINT/SIGTERM, the HTTP listener stops accepting new work, in-flight requests drain and the PostgreSQL pool closes before exit. The total deadline defaults to 10 seconds via `SHUTDOWN_TIMEOUT_MS` (milliseconds); expiry or cleanup failure exits with status 1. Set the container stop grace period above this deadline (e.g. 30 seconds). Development-only `BYPASS_AUTH=true` assigns the fixed user ID `dev-bypass-user`; never enable in production. Create a shadow profile before writing transactions.
 
 ## Development API docs and quality checks
 
