@@ -46,7 +46,9 @@ const transactionFields = z.object({
   ),
 });
 
-export const transactionSchema = transactionFields.refine(
+export const transactionSchema = transactionFields.extend({
+  saveAsSuggested: z.boolean().optional(),
+}).refine(
   (value) => Boolean(value.categoryId) !== Boolean(value.category),
   "Provide exactly one of categoryId or category",
 );

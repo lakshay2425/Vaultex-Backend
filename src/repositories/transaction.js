@@ -6,7 +6,10 @@ import {
     categories,
     transactions,
     idempotencyKeys,
+    suggestedTransactions,
 } from "../schema/postgres.js";
+import { SettingsRejected, owned, hashPayload } from "./settingsHelpers.js";
+import { lockSuggestedUser, assertSuggestedLimit, insertSuggested, findRequestKey } from "./suggestedHelpers.js";
 import { normalizeCategory } from "../utilis/category.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
 import { asPaiseNumber } from "../utilis/paise.js";
@@ -162,9 +165,176 @@ const hashInput = (i) =>
                     ? ["categoryId", i.categoryId]
                     : normalizeCategory(i.category).key,
                 i.description ?? null,
+                ...(i.saveAsSuggested ? ["saveAsSuggested"] : []),
             ]),
         )
         .digest("hex");
+
+const createWithinTransaction = async (tx, input, requestHash) => {
+    const b = await lockBalance(
+        tx,
+        input.userId,
+        input.balanceId,
+    );
+    if (!b)
+        return { errorType: 404, message: "Balance not found" };
+    const hash = requestHash ?? hashInput({ ...input, balanceId: b.id });
+
+    // The unique key is scoped to the user and operation, not the
+    // balance. Atomically claim it even when two different
+    // balances are locked. A loser reads the committed winner.
+    const [key] = await tx
+        .insert(idempotencyKeys)
+        .values({
+            userId: input.userId,
+            key: input.idempotencyKey,
+            type: "transaction",
+            hash,
+        })
+        .onConflictDoNothing({
+            target: [
+                idempotencyKeys.userId,
+                idempotencyKeys.type,
+                idempotencyKeys.key,
+            ],
+        })
+        .returning({ id: idempotencyKeys.id });
+    if (!key) {
+        const [existing] = await tx
+            .select()
+            .from(idempotencyKeys)
+            .where(
+                and(
+                    eq(idempotencyKeys.userId, input.userId),
+                    eq(
+                        idempotencyKeys.key,
+                        input.idempotencyKey,
+                    ),
+                    eq(idempotencyKeys.type, "transaction"),
+                ),
+            );
+        if (!existing)
+            throw new Error("Missing idempotency record");
+        if (existing.hash !== hash) {
+            return {
+                errorType: 409,
+                message:
+                    "Idempotency key reused with different input",
+            };
+        }
+        const [r] = await selectRows(tx).where(
+            and(
+                eq(transactions.userId, input.userId),
+                eq(transactions.idempotencyKeyId, existing.id),
+            ),
+        );
+        if (!r)
+            throw new Error("Missing idempotent transaction");
+
+        return {
+            transaction: view(r),
+            balancePaise: asPaiseNumber(b.balance),
+            replay: true,
+        };
+    }
+    if (input.saveAsSuggested) await assertSuggestedLimit(tx, input.userId);
+    const selectedCategoryId = input.categoryId
+        ? await findOwnedCategory(
+              tx,
+              input.userId,
+              input.categoryId,
+          )
+        : null;
+    if (input.categoryId && !selectedCategoryId)
+        throw new TransactionRejected(
+            404,
+            "Category not found",
+        );
+    const amount = BigInt(input.amount);
+    if (input.type === "expense" && b.balance < amount) {
+        // Roll back the newly claimed key as well as all writes.
+        throw new TransactionRejected(
+            400,
+            "Insufficient balance for this expense transaction",
+        );
+    }
+    const categoryId =
+        selectedCategoryId ??
+        (await getCategory(
+            tx,
+            input.userId,
+            input.category,
+            input.idempotencyKey,
+        ));
+    if (!categoryId)
+        throw new TransactionRejected(
+            404,
+            "Category not found",
+        );
+    const [row] = await tx
+        .insert(transactions)
+        .values({
+            userId: input.userId,
+            balanceId: b.id,
+            categoryId,
+            idempotencyKeyId: key.id,
+            amount,
+            type: input.type,
+            date: input.date,
+            description: input.description,
+        })
+        .returning({ id: transactions.id });
+    if (input.saveAsSuggested) {
+        await insertSuggested(tx, {
+            userId: input.userId, balanceId: b.id, categoryId,
+            type: input.type, defaultAmount: input.amount, description: input.description,
+        });
+    }
+    const balancePaise = await adjustBalance(
+        tx,
+        input.userId,
+        b.id,
+        sign(amount, input.type),
+    );
+    const [r] = await selectRows(tx).where(
+        eq(transactions.id, row.id),
+    );
+    return {
+        transaction: view(r),
+        balancePaise,
+        replay: false,
+    };
+};
+
+// Resolve an already committed use before consulting the mutable template.
+// This also preserves replay semantics if the template has been deleted.
+async function priorSuggestedUse(tx, userId, key, hash) {
+    const existing = await findRequestKey(tx, userId, "transaction", key);
+    if (!existing) return null;
+    if (existing.hash !== hash) {
+        return { errorType: 409, message: "Idempotency key reused with different input" };
+    }
+    const [r] = await selectRows(tx).where(and(
+        eq(transactions.userId, userId), eq(transactions.idempotencyKeyId, existing.id)
+    ));
+    if (!r) throw new Error("Missing idempotent transaction");
+    const [b] = await tx.select({ balance: balances.balance }).from(balances)
+        .where(owned(balances, userId, r.transaction.balanceId));
+    if (!b) throw new Error("Missing transaction balance");
+    return {
+        transaction: view(r), balancePaise: asPaiseNumber(b.balance), replay: true,
+    };
+}
+
+const createGuarded = (database, runDbOperation, operation) =>
+    runDbOperation(async () => {
+        try { return await database.transaction(operation); }
+        catch (error) {
+            if (error instanceof TransactionRejected || error instanceof SettingsRejected)
+                return error.result;
+            throw error;
+        }
+    }, "Failed to record the transaction");
 
 export const createTransactionRepository = ({ database, runDbOperation }) => ({
     findById: (id, userId) =>
@@ -203,141 +373,33 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
         ),
 
     create: (input) =>
-        runDbOperation(async () => {
-            try {
-                return await database.transaction(async (tx) => {
-                    const b = await lockBalance(
-                        tx,
-                        input.userId,
-                        input.balanceId,
-                    );
-                    if (!b)
-                        return { errorType: 404, message: "Balance not found" };
-                    const hash = hashInput({ ...input, balanceId: b.id });
+        createGuarded(database, runDbOperation, async (tx) => {
+            if (input.saveAsSuggested) await lockSuggestedUser(tx, input.userId);
+            return createWithinTransaction(tx, input);
+        }),
 
-                    // The unique key is scoped to the user and operation, not the
-                    // balance. Atomically claim it even when two different
-                    // balances are locked. A loser reads the committed winner.
-                    const [key] = await tx
-                        .insert(idempotencyKeys)
-                        .values({
-                            userId: input.userId,
-                            key: input.idempotencyKey,
-                            type: "transaction",
-                            hash,
-                        })
-                        .onConflictDoNothing({
-                            target: [
-                                idempotencyKeys.userId,
-                                idempotencyKeys.type,
-                                idempotencyKeys.key,
-                            ],
-                        })
-                        .returning({ id: idempotencyKeys.id });
-                    if (!key) {
-                        const [existing] = await tx
-                            .select()
-                            .from(idempotencyKeys)
-                            .where(
-                                and(
-                                    eq(idempotencyKeys.userId, input.userId),
-                                    eq(
-                                        idempotencyKeys.key,
-                                        input.idempotencyKey,
-                                    ),
-                                    eq(idempotencyKeys.type, "transaction"),
-                                ),
-                            );
-                        if (!existing)
-                            throw new Error("Missing idempotency record");
-                        if (existing.hash !== hash) {
-                            return {
-                                errorType: 409,
-                                message:
-                                    "Idempotency key reused with different input",
-                            };
-                        }
-                        const [r] = await selectRows(tx).where(
-                            and(
-                                eq(transactions.userId, input.userId),
-                                eq(transactions.idempotencyKeyId, existing.id),
-                            ),
-                        );
-                        if (!r)
-                            throw new Error("Missing idempotent transaction");
-
-                        return {
-                            transaction: view(r),
-                            balancePaise: asPaiseNumber(b.balance),
-                            replay: true,
-                        };
-                    }
-                    const selectedCategoryId = input.categoryId
-                        ? await findOwnedCategory(
-                              tx,
-                              input.userId,
-                              input.categoryId,
-                          )
-                        : null;
-                    if (input.categoryId && !selectedCategoryId)
-                        throw new TransactionRejected(
-                            404,
-                            "Category not found",
-                        );
-                    const amount = BigInt(input.amount);
-                    if (input.type === "expense" && b.balance < amount) {
-                        // Roll back the newly claimed key as well as all writes.
-                        throw new TransactionRejected(
-                            400,
-                            "Insufficient balance for this expense transaction",
-                        );
-                    }
-                    const categoryId =
-                        selectedCategoryId ??
-                        (await getCategory(
-                            tx,
-                            input.userId,
-                            input.category,
-                            input.idempotencyKey,
-                        ));
-                    if (!categoryId)
-                        throw new TransactionRejected(
-                            404,
-                            "Category not found",
-                        );
-                    const [row] = await tx
-                        .insert(transactions)
-                        .values({
-                            userId: input.userId,
-                            balanceId: b.id,
-                            categoryId,
-                            idempotencyKeyId: key.id,
-                            amount,
-                            type: input.type,
-                            date: input.date,
-                            description: input.description,
-                        })
-                        .returning({ id: transactions.id });
-                    const balancePaise = await adjustBalance(
-                        tx,
-                        input.userId,
-                        b.id,
-                        sign(amount, input.type),
-                    );
-                    const [r] = await selectRows(tx).where(
-                        eq(transactions.id, row.id),
-                    );
-                    return {
-                        transaction: view(r),
-                        balancePaise,
-                        replay: false,
-                    };
-                });
-            } catch (error) {
-                if (error instanceof TransactionRejected) return error.result;
-                throw error;
-            }
-        }, "Failed to record the transaction"),
+    createFromSuggested: ({ userId, id, amount, idempotencyKey }) =>
+        createGuarded(database, runDbOperation, async (tx) => {
+            // Same user lock as template editing/deletion. No user lock is
+            // taken by normal ledger writes unless saving a new template.
+            await lockSuggestedUser(tx, userId);
+            const hash = hashPayload(["use-suggested", id, amount ?? "default"]);
+            const replay = await priorSuggestedUse(tx, userId, idempotencyKey, hash);
+            if (replay) return replay;
+            const [template] = await tx.select().from(suggestedTransactions)
+                .where(owned(suggestedTransactions, userId, id));
+            if (!template) return { errorType: 404, message: "Suggested transaction not found" };
+            const actualAmount = amount ?? asPaiseNumber(template.defaultAmount);
+            if (actualAmount < 1 || actualAmount > 100000000000)
+                return { errorType: 400, message: "Invalid suggested transaction amount" };
+            const now = new Date();
+            return createWithinTransaction(tx, {
+                userId, idempotencyKey, amount: actualAmount,
+                balanceId: template.balanceId, categoryId: template.categoryId,
+                type: template.type, description: template.description,
+                date: now,
+            }, hash);
+        }),
 
     updateForUser: ({ transactionId, userId, updateData }) =>
         runDbOperation(

@@ -80,7 +80,7 @@ const moneyHeader = {
   in: "header",
   required: true,
   description:
-    "Required on each balances, categories, personal transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.",
+    "Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.",
   schema: { type: "string", enum: ["paise"] },
 };
 const pathId = (name) => ({
@@ -179,6 +179,7 @@ const txnPayload = {
       categoryId: categorySelector,
       category: legacyCategory,
       description,
+      saveAsSuggested: { type: "boolean", default: false },
     },
     ["balanceId", "amount", "type", "date"],
   ),
@@ -195,6 +196,20 @@ const txnResult = envelope({
   transactionData: ref("Transaction"),
   balancePaise: moneyNum,
 });
+const suggestedFields = {
+  balanceId: uuid, categoryId: uuid, type, defaultAmount: amount, description,
+};
+const suggestedPayload = {
+  oneOf: [
+    { ...object(suggestedFields, ["balanceId", "categoryId", "type", "defaultAmount"]), additionalProperties: false },
+    { ...object({ transactionId: uuid }), additionalProperties: false },
+  ],
+};
+const suggestedResult = dataEnvelope({ suggestedTransaction: ref("SuggestedTransaction") });
+const suggestedOperation = (operation) => moneyOperation({
+  tags: ["Suggested Transactions"], ...operation,
+});
+
 const editResult = envelope({
   transactionID: uuid,
   transactionData: ref("Transaction"),
@@ -224,6 +239,7 @@ export const openApiDocument = {
     "Balances",
     "Categories",
     "Transactions",
+    "Suggested Transactions",
     "Analytics",
     "Labs",
   ].map((name) => ({ name })),
@@ -388,6 +404,43 @@ export const openApiDocument = {
         responses: { 204: deletedSetting },
       }),
     },
+    "/api/suggested-transactions": {
+      get: suggestedOperation({
+        summary: "List owned suggested transaction templates",
+        responses: { 200: moneyResponse("Suggested transactions",
+          dataEnvelope({ suggestedTransactions: { type: "array", items: ref("SuggestedTransaction") } })) },
+      }),
+      post: suggestedOperation({
+        summary: "Create a suggested transaction template",
+        description: "Maximum six per user. Supply owned balance/category fields or an owned active transaction ID. This creates a template, not a ledger entry. Idempotent replay returns the template; changed payload or limit reached is 409.",
+        parameters: [idempotencyHeader],
+        requestBody: suggestedPayload,
+        responses: { 201: moneyResponse("Created", suggestedResult), 200: moneyResponse("Idempotent replay", suggestedResult, replayHeaders) },
+      }),
+    },
+    "/api/suggested-transactions/{suggestedTransactionId}": {
+      patch: suggestedOperation({
+        summary: "Update an owned suggested transaction template",
+        parameters: [pathId("suggestedTransactionId")],
+        requestBody: { ...object(suggestedFields, []), additionalProperties: false, minProperties: 1 },
+        responses: { 200: moneyResponse("Updated", suggestedResult) },
+      }),
+      delete: suggestedOperation({
+        summary: "Delete an owned suggested transaction template",
+        description: "Existing ledger entries are unaffected.",
+        parameters: [pathId("suggestedTransactionId")],
+        responses: { 204: deletedSetting },
+      }),
+    },
+    "/api/suggested-transactions/{suggestedTransactionId}/use": {
+      post: suggestedOperation({
+        summary: "Record a new transaction using a suggested template",
+        description: "Supply an optional integer paise amount, otherwise use the default. Records current server date/time; does not change the template. Same key and same template/amount selection replays even after template edits/deletion; different selection returns 409.",
+        parameters: [pathId("suggestedTransactionId"), idempotencyHeader],
+        requestBody: { ...object({ amount }, []), additionalProperties: false },
+        responses: { 201: moneyResponse("Created", txnResult), 200: moneyResponse("Idempotent replay", txnResult, replayHeaders) },
+      }),
+    },
     "/api/transactions": {
       get: moneyOperation({
         summary: "List own active transactions",
@@ -407,7 +460,7 @@ export const openApiDocument = {
       post: moneyOperation({
         summary: "Create a transaction on an owned balance",
         description:
-          "Select and lock the owned personal balance with FOR UPDATE. The idempotency hash includes balanceId and categoryId (or normalized legacy category text). Replays return the same transaction without another debit/credit; different payload or balance with same user-scoped key returns 409.",
+          "Select and lock the owned personal balance with FOR UPDATE. The idempotency hash includes balanceId and categoryId (or normalized legacy category text). Replays return the same transaction without another debit/credit; different payload or balance with same user-scoped key returns 409. Optional saveAsSuggested creates a template in the same transaction, with a six-template limit.",
         parameters: [idempotencyHeader],
         requestBody: txnPayload,
         responses: {
@@ -553,6 +606,16 @@ export const openApiDocument = {
         key: text,
         label: text,
         isInitialAmount: { type: "boolean" },
+      }),
+      SuggestedTransaction: object({
+        _id: uuid,
+        balanceId: uuid,
+        categoryId: uuid,
+        type,
+        defaultAmount: moneyNum,
+        description,
+        createdAt: date,
+        updatedAt: date,
       }),
       Transaction: object({
         _id: uuid,

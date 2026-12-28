@@ -921,3 +921,15 @@ Use this when wiring the client so nothing is missed.
 All idempotency keys have a real SHA-256 hash. No historical keys are migrated. New transaction and category rows can share a client request key but are isolated by operation type and hash; an already-existing category creates no additional idempotency record. Category created through PATCH (which has no request key) retains a nullable reference.
 
 Development Swagger UI is available at `/api-docs/` and the OpenAPI JSON at `/api-docs/openapi.json` when NODE_ENV=development. Documentation is not served in production.
+
+## Suggested transactions
+
+All endpoints require the normal session cookie and `X-Vaultex-Money-Unit: paise`. A suggested transaction is a reusable template, not an automatic or scheduled ledger write. The limit is six per authenticated user, independent of balances. Creation uses the normal `X-Idempotency-Key` header.
+
+- `GET /api/suggested-transactions` — 200, `data.suggestedTransactions` (array of objects containing `_id`, `balanceId`, `categoryId`, `type`, `defaultAmount` in paise, nullable `description`, `createdAt`, `updatedAt`).
+- `POST /api/suggested-transactions` — body `{balanceId, categoryId, type, defaultAmount, description?}`, or `{transactionId}` to copy an owned active transaction. 201, or 200 replay, with `data.suggestedTransaction`. Copying an existing transaction does not link or change the original.
+- `PATCH /api/suggested-transactions/:suggestedTransactionId` — any subset of template fields (one or more); 200 with updated `data.suggestedTransaction`.
+- `DELETE /api/suggested-transactions/:suggestedTransactionId` — 204; existing real ledger transactions are unaffected.
+- `POST /api/suggested-transactions/:suggestedTransactionId/use` — `{}` uses default amount; `{amount}` overrides it for this transaction only. 201/200 with the existing transaction response (`transactionID`, `transactionData`, `balancePaise`). Uses current server timestamp for ledger date and database creation/update times. Each intentional use has a fresh key; retry with the same key and selection. Replay remains valid even after editing or deleting the template; a different amount or template with the same key returns 409.
+
+Regular `POST /api/transactions` accepts optional `saveAsSuggested: true`. The transaction, balance update, idempotency record and new suggested template commit or roll back together. If six templates already exist, a new template creation returns 409 `SUGGESTED_TRANSACTION_LIMIT_REACHED`. A matching idempotent replay still succeeds at the limit, and normal transactions without the checkbox remain available. Owned balance and category are required; foreign/missing resources return 404, malformed UUIDv7 or invalid amounts/types return 400. Deleting a balance or category referenced by a template returns 409 (even without a ledger transaction referencing it). Use the regular schema migration `npm run db:migrate` for the additive template description and idempotency columns; no repeat user-data import.

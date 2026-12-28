@@ -375,3 +375,70 @@ test(
     }
   },
 );
+
+test(
+  "real PostgreSQL: suggested cap is atomic across direct and ledger-checkbox creation, retries stay idempotent",
+  { skip: !postgresUrl, timeout: 30000 },
+  async () => {
+    const dbName = "vaultex_test_" + v7().replaceAll("-", "");
+    const admin = new pg.Pool({ connectionString: postgresUrl });
+    let pool;
+    try {
+      await admin.query(`CREATE DATABASE "${dbName}"`);
+      const testUrl = new URL(postgresUrl);
+      testUrl.pathname = "/" + dbName;
+      pool = new pg.Pool({
+        connectionString: testUrl.href, options: "-c statement_timeout=10000",
+        application_name: dbName, max: 8,
+      });
+      const database = drizzlePg(pool);
+      await migratePg(database, { migrationsFolder: "./drizzle" });
+      const { repo, online, cash, input, read } = await fixture(database);
+      const seed = await repo.create(input);
+      const { createSuggestedTransactionRepository } = await import("../src/repositories/suggested-transaction.js");
+      const suggested = createSuggestedTransactionRepository({ database, runDbOperation: dbOperation });
+      const fields = {
+        userId: "owner", balanceId: online.id, categoryId: seed.transaction.categoryId,
+        type: "income", defaultAmount: 300, description: "Recurring",
+      };
+      const results = await Promise.all(
+        Array.from({ length: 5 }, (_, n) => suggested.createForUser({
+          ...fields, idempotencyKey: "template-" + n,
+        })),
+      );
+      assert.equal(results.filter(r => r.suggestedTransaction).length, 5);
+      const raceInput = {
+        ...input, balanceId: cash.id, categoryId: seed.transaction.categoryId,
+        amount: 777, idempotencyKey: "checkbox-race", saveAsSuggested: true,
+      };
+      const race = await Promise.all([
+        suggested.createForUser({ ...fields, idempotencyKey: "direct-race" }),
+        repo.create(raceInput),
+      ]);
+      assert.equal(race.filter(r => r.errorCode === "SUGGESTED_TRANSACTION_LIMIT_REACHED").length, 1);
+      assert.equal((await suggested.findForUser("owner")).length, 6);
+      assert.equal(await read(cash.id), race[1].transaction ? 777n : 0n);
+      const retry = await suggested.createForUser({ ...fields, idempotencyKey: "template-0" });
+      assert.equal(retry.replay, true);
+      if (race[1].transaction) {
+        assert.equal((await repo.create(raceInput)).replay, true);
+      } else {
+        assert.equal((await database.select().from(idempotencyKeys)
+          .where(eq(idempotencyKeys.key, "checkbox-race"))).length, 0);
+      }
+      const sameUse = { userId: "owner", id: retry.suggestedTransaction._id, idempotencyKey: "concurrent-use" };
+      const useResults = await Promise.all([repo.createFromSuggested(sameUse), repo.createFromSuggested(sameUse)]);
+      assert.equal(useResults.filter(r => r.replay).length, 1);
+      assert.equal(useResults[0].transaction._id, useResults[1].transaction._id);
+      assert.equal(await read(online.id), 1300n);
+      assert.equal((await suggested.deleteForUser({ userId: "owner", id: sameUse.id })).deleted, true);
+      assert.equal((await repo.createFromSuggested(sameUse)).transaction._id, useResults[0].transaction._id);
+      assert.equal((await repo.createFromSuggested({ ...sameUse, amount: 301 })).errorType, 409);
+      assert.equal(await read(online.id), 1300n);
+    } finally {
+      if (pool) await pool.end();
+      await admin.query(`DROP DATABASE IF EXISTS "${dbName}"`);
+      await admin.end();
+    }
+  },
+);
