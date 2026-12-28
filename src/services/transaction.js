@@ -75,6 +75,7 @@ export const deleteTransactionService = async (
     userId,
     deletedAt: new Date(),
   });
+  if (deleted?.errorType) return { success: false, ...deleted };
   return deleted
     ? { success: true, message: "Transaction deleted successfully" }
     : {

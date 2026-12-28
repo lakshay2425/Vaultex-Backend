@@ -30,9 +30,11 @@ test('relational entities generate UUIDv7 IDs, preserve references and have shar
   const [occasionKey]=await database.insert(idempotencyKeys).values({userId,key:'occasion-key',type:'occasion',hash:'a'.repeat(64)}).returning();
   const [occasion]=await database.insert(occasions).values({userId,occasionName:'Trip',happenedAt:new Date(),idempotencyKeyId:occasionKey.id}).returning();
   const [entry]=await database.insert(occasionEntries).values({userId,occasionId:occasion.id,transactionId:tx._id}).returning();
-  const [reimbursement]=await database.insert(reimbursements).values({transactionId:tx._id,amount:100n,source:'Fixture'}).returning();
+  const expense=await repo.create({userId,balanceId:balance.id,amount:200,type:'expense',date:new Date('2020-01-01'),categoryId:category.id,idempotencyKey:'expense-fixture'});
+  const [reimbursementKey]=await database.insert(idempotencyKeys).values({userId,key:'reimbursement-fixture',type:'reimbursement',hash:'b'.repeat(64)}).returning();
+  const [reimbursement]=await database.insert(reimbursements).values({userId,transactionId:expense.transaction._id,balanceId:balance.id,amount:100n,source:'Fixture',idempotencyKeyId:reimbursementKey.id}).returning();
   const [suggested]=await database.insert(suggestedTransactions).values({userId,balanceId:balance.id,categoryId:category.id,type:'income',defaultAmount:100n}).returning();
-  assert.equal(entry.transactionId,tx._id);assert.equal(reimbursement.transactionId,tx._id);
+  assert.equal(entry.transactionId,tx._id);assert.equal(reimbursement.transactionId,expense.transaction._id);
   for(const table of [balances,categories,transactions,labTransactions,idempotencyKeys,suggestedTransactions,reimbursements,occasions,occasionEntries]){
    const rows=await database.select().from(table);assert.ok(rows.length>0);
    for(const row of rows){
@@ -54,4 +56,17 @@ test('relational entities generate UUIDv7 IDs, preserve references and have shar
   await assert.rejects(database.insert(suggestedTransactions).values({id:invalidVariant,userId,balanceId:balance.id,categoryId:category.id,type:'income'}),e=>e.cause?.code==='23514'||e.code==='23514');
   const [storedUser]=await database.select().from(users).where(eq(users.id,userId));assert.equal(storedUser.id,userId);
  }finally{await pg.close();}
+});
+
+test('reimbursement migration refuses unidentified historical rows before modifying schema',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const pg=new PGlite();
+ try {
+  await pg.exec("CREATE TABLE reimbursements (id integer PRIMARY KEY)");
+  await pg.exec("INSERT INTO reimbursements(id) VALUES(1)");
+  const guard=readFileSync('./drizzle/0004_reimbursement_integrity.sql','utf8').split('--> statement-breakpoint')[0];
+  await assert.rejects(pg.exec(guard), /Existing reimbursement rows require an explicit reviewed backfill/);
+  const rows=await pg.query("SELECT * FROM reimbursements");
+  assert.deepEqual(rows.rows,[{id:1}]);
+ } finally { await pg.close(); }
 });

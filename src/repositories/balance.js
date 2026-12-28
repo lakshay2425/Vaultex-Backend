@@ -6,6 +6,8 @@ import {
   transactions,
   idempotencyKeys,
   suggestedTransactions,
+  reimbursements,
+
 } from "../schema/postgres.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
 import { asPaiseNumber } from "../utilis/paise.js";
@@ -193,6 +195,10 @@ export const createBalanceRepository = ({ database, runDbOperation }) => ({
               "Cannot delete a balance with associated suggested transactions",
               "BALANCE_HAS_REFERENCES",
             );
+          const [reimbursement] = await tx.select({id:reimbursements.id}).from(reimbursements)
+            .where(and(eq(reimbursements.userId,userId),eq(reimbursements.balanceId,id))).limit(1);
+          if (reimbursement)
+            return errorResult(409,"Cannot delete a balance with associated reimbursements","BALANCE_HAS_REFERENCES");
           await tx.delete(balances).where(owned(balances, userId, id));
           return { deleted: true };
         });

@@ -230,6 +230,14 @@ const occasionOperation = (operation) => moneyOperation({ tags: ["Occasions"], .
 
 const occasionDetail = dataEnvelope({ occasion: ref("Occasion"),
   transactions: { type: "array", items: ref("Transaction") }, ...pageFields });
+const reimbursementFields = {
+  balanceId: uuid, amount,
+  source: { type: "string", minLength: 1, maxLength: 100 },
+};
+const expenseFields = { grossExpensePaise: moneyNum, totalReimbursedPaise: moneyNum, netExpensePaise: moneyNum };
+const reimbursementResult = dataEnvelope({ reimbursement: ref("Reimbursement"), ...expenseFields });
+const reimbursementOperation = (operation) => moneyOperation({ tags: ["Reimbursements"], ...operation });
+
 const editResult = envelope({
   transactionID: uuid,
   transactionData: ref("Transaction"),
@@ -261,6 +269,7 @@ export const openApiDocument = {
     "Transactions",
     "Suggested Transactions",
     "Occasions",
+    "Reimbursements",
     "Analytics",
     "Labs",
   ].map((name) => ({ name })),
@@ -550,11 +559,42 @@ export const openApiDocument = {
         },
       }),
     },
+    "/api/transactions/{transactionId}/reimbursements": {
+      get: reimbursementOperation({
+        summary: "List active reimbursements for an owned expense",
+        parameters: [pathId("transactionId")],
+        responses: { 200: moneyResponse("Reimbursements", dataEnvelope({
+          reimbursements: { type: "array", items: ref("Reimbursement") }, ...expenseFields,
+        })) },
+      }),
+      post: reimbursementOperation({
+        summary: "Record a reimbursement and credit its receiving balance",
+        description: "Only an owned active expense and balance. Cumulative amount cannot exceed gross expense. Same key/payload replays without another credit; changed payload or replay of a deleted reimbursement returns 409.",
+        parameters: [pathId("transactionId"),idempotencyHeader],
+        requestBody: { ...object(reimbursementFields), additionalProperties: false },
+        responses: { 201: moneyResponse("Created", reimbursementResult), 200: moneyResponse("Idempotent replay", reimbursementResult, replayHeaders) },
+      }),
+    },
+    "/api/transactions/{transactionId}/reimbursements/{reimbursementId}": {
+      patch: reimbursementOperation({
+        summary: "Update amount, source and/or receiving balance",
+        description: "Atomically adjust or move receiving credit, reject cumulative excess or insufficient reversal funds. Original expense association cannot change.",
+        parameters: [pathId("transactionId"),pathId("reimbursementId")],
+        requestBody: { ...object(reimbursementFields,[]), minProperties: 1, additionalProperties: false },
+        responses: { 200: moneyResponse("Updated", reimbursementResult) },
+      }),
+      delete: reimbursementOperation({
+        summary: "Soft-delete reimbursement and reverse its receiving credit",
+        description: "Reject insufficient balance with 409; repeated deletion returns 404 and never debits again.",
+        parameters: [pathId("transactionId"),pathId("reimbursementId")],
+        responses: { 200: moneyResponse("Deleted",dataEnvelope(expenseFields)) },
+      }),
+    },
     "/api/transactions/{transactionId}": {
       patch: moneyOperation({
         summary: "Update an owned active transaction",
         description:
-          "Only amount, categoryId (or legacy category text) and description are mutable. Category must belong to the authenticated user. The balance comes from the stored transaction and is locked; deleted or foreign transactions return 404.",
+          "Only amount, categoryId (or legacy category text) and description are mutable. Category must belong to the authenticated user. The balance comes from the stored transaction and is locked; deleted or foreign transactions return 404. Reducing an expense below active reimbursements returns 409.",
         parameters: [pathId("transactionId")],
         requestBody: {
           ...object(
@@ -574,7 +614,7 @@ export const openApiDocument = {
       delete: moneyOperation({
         summary: "Soft-delete an owned active transaction",
         description:
-          "Lock its stored balance and reverse its amount atomically. Deleted or foreign transactions return 404.",
+          "Lock its stored balance and reverse its amount atomically. Deleted or foreign transactions return 404; active reimbursements prevent expense deletion (409).",
         parameters: [pathId("transactionId")],
         responses: { 200: moneyResponse("Deleted", envelope({})) },
       }),
@@ -590,6 +630,8 @@ export const openApiDocument = {
               totals: object({
                 totalIncome: moneyNum,
                 totalExpense: moneyNum,
+                totalReimbursedPaise: moneyNum,
+                netExpensePaise: moneyNum,
                 count: { type: "integer" },
               }),
               categoryBreakdown: {
@@ -688,10 +730,15 @@ export const openApiDocument = {
         label: text,
         isInitialAmount: { type: "boolean" },
       }),
+      Reimbursement: object({
+        _id: uuid, transactionId: uuid, balanceId: uuid, amount: moneyNum, source: text,
+        balance: text, createdAt: date, updatedAt: date, deletedAt: { ...date, nullable: true },
+      }),
       Occasion: object({
         _id: uuid, occasionName: text, happenedAt: date, description,
         createdAt: date, updatedAt: date, transactionCount: { type: "integer" },
         totalExpensePaise: moneyNum, totalIncomePaise: moneyNum,
+        totalReimbursedPaise: moneyNum, netExpensePaise: moneyNum,
       }),
       SuggestedTransaction: object({
         _id: uuid,
@@ -711,6 +758,7 @@ export const openApiDocument = {
         categoryId: uuid,
         category,
         amount: moneyNum,
+        ...expenseFields,
         type,
         date,
         description,

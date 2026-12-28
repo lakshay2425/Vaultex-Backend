@@ -210,3 +210,24 @@ Auth cryptographic verification, browser login and deployment still need staging
 | Delete a real linked transaction (soft delete) | Excluded from occasion count, totals and available items; unlink permissible |
 | Unlink/delete occasion | Keeps real transactions/balances; idempotent unlink for owned transaction |
 | Real PostgreSQL simultaneous occasion create, link and deletion | One idempotency replay, duplicate links skipped; no orphan links or false ledger changes |
+
+## Reimbursements
+
+| Case | Expected |
+| --- | --- |
+| List, create, update source/amount/receiving balance, delete own expense reimbursement | 200/201/200/200; atomic receiving credit/reversal; gross original unchanged |
+| Missing/invalid auth on create, edit or delete | 400/401 per auth contract; no mutation |
+| Invalid UUIDv7 or zero/negative/fractional amount/blank source | 400 |
+| Missing/other-user original, balance or reimbursement; invalid nested association | 404; no data/credit leak |
+| Income original | 400 |
+| Single or cumulative sum greater than expense | 409 REIMBURSEMENT_EXCEEDS_EXPENSE; no claimed key or credit |
+| Same key/payload vs different payload | 200 replay same ID / 409; no extra credit |
+| Move receiving balance or decrease amount with insufficient reversal funds | 409 INSUFFICIENT_REIMBURSEMENT_BALANCE; all rows unchanged |
+| Deleting reimbursement after spending the receiving credit | 409 INSUFFICIENT_REIMBURSEMENT_BALANCE; no soft delete/debit |
+| Repeated delete or replay deleted reimbursement | 404 / 409; no second debit or recreation |
+| Reduce expense below reimbursed total, or delete expense with active payments | 409 EXPENSE_BELOW_REIMBURSEMENTS / EXPENSE_HAS_REIMBURSEMENTS |
+| Receiving balance deletion with active or historical reimbursement | 409 BALANCE_HAS_REFERENCES |
+| Ordinary ledger and occasion summaries / analytics | gross amount remains, derived active reimbursements and net, no new normal income row |
+| Real PostgreSQL simultaneous creates on separate receiving balances | cumulative cap enforced; same-key retries credit once |
+| Real PostgreSQL concurrent receiving move, ordinary debit/reversal, repeated delete, original delete/create race | no overdraft, duplicate credit/debit, or reimbursement against deleted expense |
+| Unexpected historical reimbursement migration rows | explicit failure; no fabricated mapping, no destructive backfill |

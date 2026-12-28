@@ -14,6 +14,7 @@ tags:
 - name: Transactions
 - name: Suggested Transactions
 - name: Occasions
+- name: Reimbursements
 - name: Analytics
 - name: Labs
 paths:
@@ -2716,35 +2717,571 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/transactions/{transactionId}/reimbursements:
+    get:
+      summary: List active reimbursements for an owned expense
+      tags:
+        - Reimbursements
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+      responses:
+        '200':
+          description: Reimbursements
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      reimbursements:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Reimbursement'
+                      grossExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      totalReimbursedPaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      netExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                    required:
+                      - reimbursements
+                      - grossExpensePaise
+                      - totalReimbursedPaise
+                      - netExpensePaise
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Record a reimbursement and credit its receiving balance
+      tags:
+        - Reimbursements
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          description: Reuse the same key and validated payload for retries.
+      description: Only an owned active expense and balance. Cumulative amount cannot exceed gross expense. Same key/payload replays without another credit; changed payload or replay of a deleted reimbursement returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                balanceId:
+                  type: string
+                  format: uuid
+                  pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+                amount:
+                  type: integer
+                  format: int64
+                  description: Integer paise, safe JSON number
+                  minimum: 1
+                  maximum: 100000000000
+                  example: 1234
+                source:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+              required:
+                - balanceId
+                - amount
+                - source
+              additionalProperties: false
+      responses:
+        '200':
+          description: Idempotent replay
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      reimbursement:
+                        $ref: '#/components/schemas/Reimbursement'
+                      grossExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      totalReimbursedPaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      netExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                    required:
+                      - reimbursement
+                      - grossExpensePaise
+                      - totalReimbursedPaise
+                      - netExpensePaise
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+            Idempotency-Replay:
+              schema:
+                type: string
+                enum:
+                  - 'true'
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      reimbursement:
+                        $ref: '#/components/schemas/Reimbursement'
+                      grossExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      totalReimbursedPaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      netExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                    required:
+                      - reimbursement
+                      - grossExpensePaise
+                      - totalReimbursedPaise
+                      - netExpensePaise
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/transactions/{transactionId}/reimbursements/{reimbursementId}:
+    patch:
+      summary: Update amount, source and/or receiving balance
+      tags:
+        - Reimbursements
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+        - name: reimbursementId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+      description: Atomically adjust or move receiving credit, reject cumulative excess or insufficient reversal funds. Original expense association cannot change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                balanceId:
+                  type: string
+                  format: uuid
+                  pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+                amount:
+                  type: integer
+                  format: int64
+                  description: Integer paise, safe JSON number
+                  minimum: 1
+                  maximum: 100000000000
+                  example: 1234
+                source:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+              required: []
+              minProperties: 1
+              additionalProperties: false
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      reimbursement:
+                        $ref: '#/components/schemas/Reimbursement'
+                      grossExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      totalReimbursedPaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      netExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                    required:
+                      - reimbursement
+                      - grossExpensePaise
+                      - totalReimbursedPaise
+                      - netExpensePaise
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      summary: Soft-delete reimbursement and reverse its receiving credit
+      tags:
+        - Reimbursements
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+        - name: reimbursementId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+      description: Reject insufficient balance with 409; repeated deletion returns 404 and never debits again.
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      grossExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      totalReimbursedPaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      netExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                    required:
+                      - grossExpensePaise
+                      - totalReimbursedPaise
+                      - netExpensePaise
+                required:
+                  - success
+                  - message
+                  - data
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                  - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/transactions/{transactionId}:
     patch:
       summary: Update an owned active transaction
       tags:
-      - Transactions
+        - Transactions
       security:
-      - cookieAuth: []
+        - cookieAuth: []
       parameters:
-      - name: X-Vaultex-Money-Unit
-        in: header
-        required: true
-        description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
-        schema:
-          type: string
-          enum:
-          - paise
-      - name: transactionId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
-        description: RFC UUIDv7 identifier
-      description: Only amount, categoryId (or legacy category text) and description
-        are mutable. Category must belong to the authenticated user. The balance comes
-        from the stored transaction and is locked; deleted or foreign transactions
-        return 404.
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+      description: Only amount, categoryId (or legacy category text) and description are mutable. Category must belong to the authenticated user. The balance comes from the stored transaction and is locked; deleted or foreign transactions return 404. Reducing an expense below active reimbursements returns 409.
       requestBody:
         required: true
         content:
@@ -2778,8 +3315,8 @@ paths:
               minProperties: 1
               not:
                 required:
-                - categoryId
-                - category
+                  - categoryId
+                  - category
       responses:
         '200':
           description: Updated
@@ -2799,19 +3336,18 @@ paths:
                   transactionData:
                     $ref: '#/components/schemas/Transaction'
                 required:
-                - success
-                - message
-                - transactionID
-                - transactionData
+                  - success
+                  - message
+                  - transactionID
+                  - transactionData
           headers:
             X-Vaultex-Money-Unit:
               schema:
                 type: string
                 enum:
-                - paise
+                  - paise
         '400':
-          description: Invalid request, missing login cookie, insufficient balance
-            or invalid state
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
           content:
             application/json:
               schema:
@@ -2829,8 +3365,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Money unit mismatch, idempotency conflict, lab lock unavailable,
-            duplicate, plan limit or dependent records prevent deletion
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
           content:
             application/json:
               schema:
@@ -2850,29 +3385,27 @@ paths:
     delete:
       summary: Soft-delete an owned active transaction
       tags:
-      - Transactions
+        - Transactions
       security:
-      - cookieAuth: []
+        - cookieAuth: []
       parameters:
-      - name: X-Vaultex-Money-Unit
-        in: header
-        required: true
-        description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
-        schema:
-          type: string
-          enum:
-          - paise
-      - name: transactionId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
-        description: RFC UUIDv7 identifier
-      description: Lock its stored balance and reverse its amount atomically. Deleted
-        or foreign transactions return 404.
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
+        - name: transactionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          description: RFC UUIDv7 identifier
+      description: Lock its stored balance and reverse its amount atomically. Deleted or foreign transactions return 404; active reimbursements prevent expense deletion (409).
       responses:
         '200':
           description: Deleted
@@ -2886,17 +3419,16 @@ paths:
                   message:
                     type: string
                 required:
-                - success
-                - message
+                  - success
+                  - message
           headers:
             X-Vaultex-Money-Unit:
               schema:
                 type: string
                 enum:
-                - paise
+                  - paise
         '400':
-          description: Invalid request, missing login cookie, insufficient balance
-            or invalid state
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
           content:
             application/json:
               schema:
@@ -2914,8 +3446,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Money unit mismatch, idempotency conflict, lab lock unavailable,
-            duplicate, plan limit or dependent records prevent deletion
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
           content:
             application/json:
               schema:
@@ -2936,19 +3467,18 @@ paths:
     get:
       summary: Own active personal transaction analytics
       tags:
-      - Analytics
+        - Analytics
       security:
-      - cookieAuth: []
+        - cookieAuth: []
       parameters:
-      - name: X-Vaultex-Money-Unit
-        in: header
-        required: true
-        description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
-        schema:
-          type: string
-          enum:
-          - paise
+        - name: X-Vaultex-Money-Unit
+          in: header
+          required: true
+          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          schema:
+            type: string
+            enum:
+              - paise
       responses:
         '200':
           description: Analytics
@@ -2972,12 +3502,22 @@ paths:
                         type: integer
                         format: int64
                         description: Integer paise, safe JSON number
+                      totalReimbursedPaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
+                      netExpensePaise:
+                        type: integer
+                        format: int64
+                        description: Integer paise, safe JSON number
                       count:
                         type: integer
                     required:
-                    - totalIncome
-                    - totalExpense
-                    - count
+                      - totalIncome
+                      - totalExpense
+                      - totalReimbursedPaise
+                      - netExpensePaise
+                      - count
                   categoryBreakdown:
                     type: array
                     items:
@@ -2990,22 +3530,21 @@ paths:
                           format: int64
                           description: Integer paise, safe JSON number
                       required:
-                      - _id
-                      - netBalance
+                        - _id
+                        - netBalance
                 required:
-                - success
-                - message
-                - totals
-                - categoryBreakdown
+                  - success
+                  - message
+                  - totals
+                  - categoryBreakdown
           headers:
             X-Vaultex-Money-Unit:
               schema:
                 type: string
                 enum:
-                - paise
+                  - paise
         '400':
-          description: Invalid request, missing login cookie, insufficient balance
-            or invalid state
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
           content:
             application/json:
               schema:
@@ -3023,8 +3562,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Money unit mismatch, idempotency conflict, lab lock unavailable,
-            duplicate, plan limit or dependent records prevent deletion
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
           content:
             application/json:
               schema:
@@ -3659,6 +4197,49 @@ components:
       - key
       - label
       - isInitialAmount
+    Reimbursement:
+      type: object
+      properties:
+        _id:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        transactionId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        balanceId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        amount:
+          type: integer
+          format: int64
+          description: Integer paise, safe JSON number
+        source:
+          type: string
+        balance:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - _id
+        - transactionId
+        - balanceId
+        - amount
+        - source
+        - balance
+        - createdAt
+        - updatedAt
+        - deletedAt
     Occasion:
       type: object
       properties:
@@ -3691,6 +4272,14 @@ components:
           type: integer
           format: int64
           description: Integer paise, safe JSON number
+        totalReimbursedPaise:
+          type: integer
+          format: int64
+          description: Integer paise, safe JSON number
+        netExpensePaise:
+          type: integer
+          format: int64
+          description: Integer paise, safe JSON number
       required:
         - _id
         - occasionName
@@ -3701,6 +4290,8 @@ components:
         - transactionCount
         - totalExpensePaise
         - totalIncomePaise
+        - totalReimbursedPaise
+        - netExpensePaise
     SuggestedTransaction:
       type: object
       properties:
@@ -3772,11 +4363,23 @@ components:
           type: integer
           format: int64
           description: Integer paise, safe JSON number
+        grossExpensePaise:
+          type: integer
+          format: int64
+          description: Integer paise, safe JSON number
+        totalReimbursedPaise:
+          type: integer
+          format: int64
+          description: Integer paise, safe JSON number
+        netExpensePaise:
+          type: integer
+          format: int64
+          description: Integer paise, safe JSON number
         type:
           type: string
           enum:
-          - income
-          - expense
+            - income
+            - expense
         date:
           type: string
           format: date-time
@@ -3797,20 +4400,23 @@ components:
           type: string
           format: date-time
       required:
-      - _id
-      - userId
-      - balanceId
-      - balance
-      - categoryId
-      - category
-      - amount
-      - type
-      - date
-      - description
-      - idempotencyKey
-      - deletedAt
-      - createdAt
-      - updatedAt
+        - _id
+        - userId
+        - balanceId
+        - balance
+        - categoryId
+        - category
+        - amount
+        - grossExpensePaise
+        - totalReimbursedPaise
+        - netExpensePaise
+        - type
+        - date
+        - description
+        - idempotencyKey
+        - deletedAt
+        - createdAt
+        - updatedAt
     LabTransaction:
       type: object
       properties:

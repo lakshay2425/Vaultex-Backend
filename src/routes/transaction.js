@@ -5,6 +5,7 @@ import {
   getUserTransactions,
   updateTransaction,
 } from "../controllers/transactions.js";
+import { listReimbursements, createReimbursement, updateReimbursement, deleteReimbursement } from "../controllers/reimbursement.js";
 import { validateTransactionId } from "../middleware/validateTransactionId.js";
 import {
   checkBalanceOwnership,
@@ -18,6 +19,10 @@ import { balanceRepository } from "../repositories/balance.js";
 const router = express.Router();
 
 router.get("/", getUserTransactions);
+router.get("/:transactionId/reimbursements", listReimbursements);
+router.post("/:transactionId/reimbursements", createReimbursement);
+router.patch("/:transactionId/reimbursements/:reimbursementId", updateReimbursement);
+router.delete("/:transactionId/reimbursements/:reimbursementId", deleteReimbursement);
 router.post(
   "/",
   checkBalanceOwnership({ repository: balanceRepository }),
