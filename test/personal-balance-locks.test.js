@@ -502,3 +502,95 @@ test(
     }
   },
 );
+
+test(
+  "real PostgreSQL: reimbursements race across receiving balances, safe moves and single reversal",
+  { skip: !postgresUrl, timeout: 30000 },
+  async () => {
+    const dbName = "vaultex_test_" + v7().replaceAll("-", "");
+    const admin = new pg.Pool({ connectionString: postgresUrl });
+    let pool;
+    try {
+      await admin.query(`CREATE DATABASE "${dbName}"`);
+      const testUrl = new URL(postgresUrl);
+      testUrl.pathname = "/" + dbName;
+      pool = new pg.Pool({ connectionString: testUrl.href,
+        options: "-c statement_timeout=10000", application_name: dbName, max: 8 });
+      const database = drizzlePg(pool);
+      await migratePg(database, { migrationsFolder: "./drizzle" });
+      const { repo,balanceRepo,online,cash,input,read }=await fixture(database);
+      const { balance: third }=await balanceRepo.createForUser({userId:"owner",label:"Bank"});
+      const { createReimbursementRepository }=await import("../src/repositories/reimbursement.js");
+      const reimb=createReimbursementRepository({database,runDbOperation:dbOperation});
+      await repo.create(input);
+      const expense=await repo.create({...input,type:"expense",idempotencyKey:"expense"});
+      const transactionId=expense.transaction._id;
+      const base={userId:"owner",transactionId,amount:600,source:"Friend"};
+      const race=await Promise.all([
+        reimb.createForExpense({...base,balanceId:cash.id,idempotencyKey:"receiving-a"}),
+        reimb.createForExpense({...base,balanceId:third.id,idempotencyKey:"receiving-b"}),
+      ]);
+      assert.equal(race.filter(r=>r.errorCode==="REIMBURSEMENT_EXCEEDS_EXPENSE").length,1);
+      assert.equal(race.filter(r=>r.reimbursement).length,1);
+      const winner=race.find(r=>r.reimbursement).reimbursement;
+      assert.equal(await read(online.id),0n);
+      assert.equal(await read(cash.id)+await read(third.id),600n);
+      assert.equal((await repo.updateForUser({userId:"owner",transactionId,updateData:{amount:599}})).errorCode,"EXPENSE_BELOW_REIMBURSEMENTS");
+      assert.equal((await repo.softDeleteForUser({transactionId,userId:"owner",deletedAt:new Date()})).errorCode,"EXPENSE_HAS_REIMBURSEMENTS");
+      const secondInput={...base,balanceId:winner.balanceId===cash.id?third.id:cash.id,amount:400,idempotencyKey:"remaining"};
+      const repeats=await Promise.all([reimb.createForExpense(secondInput),reimb.createForExpense(secondInput)]);
+      assert.equal(repeats.filter(r=>r.replay).length,1);
+      assert.equal(repeats[0].reimbursement._id,repeats[1].reimbursement._id);
+      const secondId=repeats[0].reimbursement._id;
+      assert.equal((await reimb.findForExpense({userId:"owner",transactionId})).totalReimbursedPaise,1000);
+      const deleted=await Promise.all([
+        reimb.deleteForExpense({userId:"owner",transactionId,id:secondId}),
+        reimb.deleteForExpense({userId:"owner",transactionId,id:secondId}),
+      ]);
+      assert.equal(deleted.filter(r=>r.errorType===404).length,1);
+      assert.equal(deleted.filter(r=>r.totalReimbursedPaise===600).length,1);
+      assert.equal(await read(cash.id)+await read(third.id),600n);
+      // Two moves racing must serialize or retry with the newly observed old
+      // receiving account; exactly one account holds the original credit.
+      const moves=await Promise.all([
+        reimb.updateForExpense({userId:"owner",transactionId,id:winner._id,balanceId:cash.id}),
+        reimb.updateForExpense({userId:"owner",transactionId,id:winner._id,balanceId:third.id}),
+      ]);
+      assert.ok(moves.every(r=>r.reimbursement));
+      const current=(await reimb.findForExpense({userId:"owner",transactionId})).reimbursements[0];
+      const other=current.balanceId===cash.id?third.id:cash.id;
+      assert.equal(await read(current.balanceId),600n);assert.equal(await read(other),0n);
+      // Racing an ordinary spend against reversal: whichever debits first
+      // succeeds, the other cannot overdraw the locked balance.
+      const spendRace=await Promise.all([
+        repo.create({...input,balanceId:current.balanceId,type:"expense",amount:600,idempotencyKey:"spend-refund"}),
+        reimb.deleteForExpense({userId:"owner",transactionId,id:winner._id}),
+      ]);
+      assert.equal(await read(current.balanceId),0n);
+      if(spendRace[0].transaction) {
+        assert.equal(spendRace[1].errorCode,"INSUFFICIENT_REIMBURSEMENT_BALANCE");
+        assert.equal((await reimb.findForExpense({userId:"owner",transactionId})).totalReimbursedPaise,600);
+      } else {
+        assert.equal(spendRace[0].errorType,400);
+        assert.equal(spendRace[1].totalReimbursedPaise,0);
+      }
+      // Separate original: deletion and creation serialize on its immutable
+      // balance, disallowing a credit against a soft-deleted expense.
+      await repo.create({...input,idempotencyKey:"fund-next"});
+      const next=await repo.create({...input,type:"expense",idempotencyKey:"next-expense"});
+      const deleteRace=await Promise.all([
+        repo.softDeleteForUser({userId:"owner",transactionId:next.transaction._id,deletedAt:new Date()}),
+        reimb.createForExpense({...base,transactionId:next.transaction._id,balanceId:cash.id,idempotencyKey:"delete-race"}),
+      ]);
+      if(deleteRace[0]===true) assert.equal(deleteRace[1].errorType,404);
+      else {
+        assert.equal(deleteRace[0].errorCode,"EXPENSE_HAS_REIMBURSEMENTS");
+        assert.ok(deleteRace[1].reimbursement);
+      }
+    } finally {
+      if(pool) await pool.end();
+      await admin.query(`DROP DATABASE IF EXISTS "${dbName}"`);
+      await admin.end();
+    }
+  },
+);

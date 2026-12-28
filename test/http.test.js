@@ -16,6 +16,7 @@ import {
   suggestedTransactions,
   occasions,
   occasionEntries,
+  reimbursements,
 } from "../src/schema/postgres.js";
 import { migrateUsers } from "../scripts/migrate-mongo-to-postgres.js";
 
@@ -62,6 +63,7 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
               "settings",
               "suggested",
               "occasions",
+              "reimbursements",
               "lab-limited",
               "lab-other",
             ].includes(token)
@@ -187,6 +189,8 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
             "/api/users/profile",
             "/api/transactions",
             "/api/transactions/{transactionId}",
+            "/api/transactions/{transactionId}/reimbursements",
+            "/api/transactions/{transactionId}/reimbursements/{reimbursementId}",
             "/api/occasions",
             "/api/occasions/{occasionId}",
             "/api/occasions/{occasionId}/available-transactions",
@@ -262,6 +266,8 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         assert.deepEqual(zero.body.totals, {
           totalIncome: 0,
           totalExpense: 0,
+          totalReimbursedPaise: 0,
+          netExpensePaise: 0,
           count: 0,
         });
         assert.deepEqual(zero.body.categoryBreakdown, []);
@@ -617,6 +623,8 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         assert.deepEqual(analytics.body.totals, {
           totalIncome: 11234,
           totalExpense: 234,
+          totalReimbursedPaise: 0,
+          netExpensePaise: 234,
           count: 3,
         });
         assert.equal(
@@ -867,6 +875,131 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         );
       },
     );
+    await t.test("reimbursements: ownership, cumulative cap, credits, edit/move/delete and gross/net ledger integrity", async () => {
+      const user = "reimbursements";
+      assert.equal((await post("/api/users/profile",{user,body:{name:user}})).status,201);
+      const makeBalance = async (label,initialAmount) =>
+        (await post("/api/balances",{user,body:{label,initialAmount}})).body.data.balance.id;
+      const spend = await makeBalance("Spending",500000);
+      const receiveA = await makeBalance("Bank",0);
+      const receiveB = await makeBalance("Wallet",0);
+      const categoryId = (await post("/api/categories",{user,key:"ticket-cat",body:{label:"Tickets"}})).body.data.category.id;
+      const occ = (await post("/api/occasions",{user,key:"reimb-trip",body:{occasionName:"Cinema",happenedAt:"2026-01-01"}})).body.data.occasion;
+      const transactionRequest = (key,body) => post("/api/transactions",{user,key,body:{
+        balanceId:spend,categoryId,type:"expense",amount:300000,date,...body,
+      }});
+      const expense = await transactionRequest("expense",{occasionIds:[occ._id]});
+      assert.equal(expense.status,201);
+      const expenseId=expense.body.transactionID;
+      const path="/api/transactions/"+expenseId+"/reimbursements";
+      const detail=(id)=>path+"/"+id;
+      const aBody={balanceId:receiveA,amount:100000,source:"Friend A"};
+      const bBody={balanceId:receiveB,amount:100000,source:"Friend B"};
+      const create=(key,body=aBody,owner=user,endpoint=path)=>post(endpoint,{user:owner,key,body});
+      const list=async()=>(await get(path,{user})).body.data;
+      const readBalances=async()=>Object.fromEntries((await get("/api/balances",{user})).body.data.balances.map(b=>[b.id,b.balance]));
+      const [foreignTxn]=await database.select().from(transactions).where(eq(transactions.userId,"alice"));
+      const foreignPath="/api/transactions/"+foreignTxn.id+"/reimbursements";
+      const foreignBalance=await getOnline("alice");
+      assert.equal((await get(path)).status,400);
+      assert.equal((await post(path,{key:"missing-auth",body:aBody})).status,400);
+      assert.equal((await create("expired",aBody,"expired")).status,401);
+      assert.equal((await create("foreign-expense",aBody,user,foreignPath)).status,404);
+      assert.equal((await create("foreign-balance",{...aBody,balanceId:foreignBalance})).status,404);
+      assert.equal((await create("missing-balance",{...aBody,balanceId:v7()})).status,404);
+      assert.equal((await create("invalid-balance",{...aBody,balanceId:"bad"})).status,400);
+      assert.equal((await create("invalid-expense",aBody,user,"/api/transactions/bad/reimbursements")).status,400);
+      assert.equal((await create("missing-expense",aBody,user,"/api/transactions/"+v7()+"/reimbursements")).status,404);
+      assert.equal((await create("negative",{...aBody,amount:-1})).status,400);
+      assert.equal((await create("zero",{...aBody,amount:0})).status,400);
+      assert.equal((await create("fraction",{...aBody,amount:1.5})).status,400);
+      assert.equal((await create("empty-source",{...aBody,source:" "})).status,400);
+      assert.equal((await post(path,{user,body:aBody})).status,400);
+      assert.equal((await create("over-limit",{...aBody,amount:300001})).body.code,"REIMBURSEMENT_EXCEEDS_EXPENSE");
+      assert.deepEqual(await readBalances(),{[spend]:200000,[receiveA]:0,[receiveB]:0});
+      assert.deepEqual(await list(),{reimbursements:[],grossExpensePaise:300000,totalReimbursedPaise:0,netExpensePaise:300000});
+      const income=(await get("/api/transactions",{user})).body.transactions.find(t=>t.type==="income");
+      assert.equal((await create("income",aBody,user,"/api/transactions/"+income._id+"/reimbursements")).status,400);
+      const a=await create("a");
+      assert.equal(a.status,201);
+      const aId=a.body.data.reimbursement._id;
+      assert.equal(a.body.data.reimbursement.balance,"Bank");
+      assert.equal(a.body.data.netExpensePaise,200000);
+      const aReplay=await create("a");
+      assert.equal(aReplay.status,200);
+      assert.equal(aReplay.headers.get("Idempotency-Replay"),"true");
+      assert.equal(aReplay.body.data.reimbursement._id,aId);
+      assert.equal((await create("a",{...aBody,amount:100001})).status,409);
+      const b=await create("b",bBody);
+      assert.equal(b.status,201);
+      const bId=b.body.data.reimbursement._id;
+      assert.equal((await list()).totalReimbursedPaise,200000);
+      assert.equal((await create("cumulative",{...aBody,amount:100001})).body.code,"REIMBURSEMENT_EXCEEDS_EXPENSE");
+      assert.equal((await database.select().from(idempotencyKeys).where(eq(idempotencyKeys.key,"cumulative"))).length,0);
+      assert.deepEqual(await readBalances(),{[spend]:200000,[receiveA]:100000,[receiveB]:100000});
+      assert.equal((await patch(detail(aId),{body:{source:"No auth"}})).status,400);
+      assert.equal((await del(detail(aId))).status,400);
+      assert.equal((await patch(detail(aId),{user:"alice",body:{amount:1}})).status,404);
+      assert.equal((await del(detail(aId),{user:"alice"})).status,404);
+      assert.equal((await patch(detail("bad"),{user,body:{amount:1}})).status,400);
+      assert.equal((await patch(detail(v7()),{user,body:{amount:1}})).status,404);
+      assert.equal((await del(detail(v7()),{user})).status,404);
+      assert.equal((await patch(detail(aId),{user,body:{balanceId:foreignBalance}})).status,404);
+      assert.equal((await patch(detail(aId),{user,body:{amount:200001}})).body.code,"REIMBURSEMENT_EXCEEDS_EXPENSE");
+      assert.equal((await patch("/api/transactions/"+expenseId,{user,body:{amount:199999}})).body.code,"EXPENSE_BELOW_REIMBURSEMENTS");
+      assert.equal((await del("/api/transactions/"+expenseId,{user})).body.code,"EXPENSE_HAS_REIMBURSEMENTS");
+      const edited=await patch(detail(aId),{user,body:{amount:110000,source:"Friend A revised",balanceId:receiveB}});
+      assert.equal(edited.status,200);
+      assert.equal(edited.body.data.reimbursement.balanceId,receiveB);
+      assert.equal(edited.body.data.netExpensePaise,90000);
+      assert.equal((await create("a")).body.data.reimbursement._id,aId);
+      assert.equal((await create("a")).status,200);
+      assert.deepEqual(await readBalances(),{[spend]:200000,[receiveA]:0,[receiveB]:210000});
+      const gross=(await get("/api/transactions",{user})).body.transactions.find(t=>t._id===expenseId);
+      assert.equal(gross.amount,300000); assert.equal(gross.totalReimbursedPaise,210000); assert.equal(gross.netExpensePaise,90000);
+      const occDetail=(await get("/api/occasions/"+occ._id,{user})).body.data;
+      assert.equal(occDetail.occasion.totalExpensePaise,300000);
+      assert.equal(occDetail.occasion.totalReimbursedPaise,210000);
+      assert.equal(occDetail.occasion.netExpensePaise,90000);
+      assert.equal(occDetail.transactions[0].totalReimbursedPaise,210000);
+      const analytics=(await get("/api/analytics",{user})).body.totals;
+      assert.equal(analytics.totalIncome,500000);
+      assert.equal(analytics.totalExpense,300000);
+      assert.equal(analytics.totalReimbursedPaise,210000);
+      assert.equal(analytics.netExpensePaise,90000);
+      assert.equal(analytics.count,2);
+      // Spend credited funds, so reversing or moving too much is forbidden.
+      assert.equal((await transactionRequest("spent-refund",{balanceId:receiveB,amount:150000})).status,201);
+      assert.equal((await del(detail(bId),{user})).body.code,"INSUFFICIENT_REIMBURSEMENT_BALANCE");
+      assert.equal((await patch(detail(aId),{user,body:{balanceId:receiveA}})).body.code,"INSUFFICIENT_REIMBURSEMENT_BALANCE");
+      assert.equal((await patch(detail(aId),{user,body:{amount:40000}})).body.code,"INSUFFICIENT_REIMBURSEMENT_BALANCE");
+      assert.equal((await list()).totalReimbursedPaise,210000);
+      assert.deepEqual(await readBalances(),{[spend]:200000,[receiveA]:0,[receiveB]:60000});
+      // Successful same-balance reduction debits only the difference.
+      assert.equal((await patch(detail(aId),{user,body:{amount:100000}})).status,200);
+      assert.deepEqual(await readBalances(),{[spend]:200000,[receiveA]:0,[receiveB]:50000});
+      assert.equal((await transactionRequest("top-up-refund",{balanceId:receiveB,type:"income",amount:150000})).status,201);
+      const deleted=await del(detail(bId),{user});
+      assert.equal(deleted.status,200);assert.equal(deleted.body.data.totalReimbursedPaise,100000);
+      assert.equal((await del(detail(bId),{user})).status,404);
+      assert.equal((await create("b",bBody)).body.code,"REIMBURSEMENT_ALREADY_DELETED");
+      assert.equal((await list()).reimbursements.length,1);
+      assert.deepEqual(await readBalances(),{[spend]:200000,[receiveA]:0,[receiveB]:100000});
+      // Move active credit to the unused receiving account, delete to zero.
+      assert.equal((await patch(detail(aId),{user,body:{balanceId:receiveA}})).status,200);
+      assert.equal((await del("/api/balances/"+receiveA,{user})).body.code,"BALANCE_HAS_REFERENCES");
+      assert.equal((await del(detail(aId),{user})).status,200);
+      assert.equal((await del("/api/balances/"+receiveA,{user})).body.code,"BALANCE_HAS_REFERENCES");
+      assert.deepEqual(await readBalances(),{[spend]:200000,[receiveA]:0,[receiveB]:0});
+      assert.equal((await list()).totalReimbursedPaise,0);
+      assert.equal((await del("/api/transactions/"+expenseId,{user})).status,200);
+      assert.equal((await get(path,{user})).status,404);
+      assert.equal((await create("a")).body.code,"REIMBURSEMENT_ALREADY_DELETED");
+      assert.deepEqual(await readBalances(),{[spend]:500000,[receiveA]:0,[receiveB]:0});
+      const history=await database.select().from(reimbursements).where(eq(reimbursements.userId,user));
+      assert.equal(history.length,2);assert.ok(history.every(row=>row.deletedAt));
+    });
+
     await t.test("occasions: owned CRUD, large paginated memberships, search, atomic linking and ledger isolation", async () => {
       const user = "occasions";
       const path = "/api/occasions";

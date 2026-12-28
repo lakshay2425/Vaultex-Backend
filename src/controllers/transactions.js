@@ -34,9 +34,10 @@ export const getUserTransactions = async (req, res, next) => {
 
     if (!transactionInfo.success) {
       return next(
-        createHttpError(
+        createApiError(
           transactionInfo.errorType || 500,
           transactionInfo.message,
+          transactionInfo.errorCode,
         ),
       );
     }
@@ -119,9 +120,10 @@ export const deleteTransaction = async (req, res, next) => {
     );
     if (!transactionInfo.success) {
       return next(
-        createHttpError(
+        createApiError(
           transactionInfo.errorType || 500,
           transactionInfo.message,
+          transactionInfo.errorCode,
         ),
       );
     }
@@ -153,9 +155,10 @@ export const updateTransaction = async (req, res, next) => {
 
     if (!transactionInfo.success) {
       return next(
-        createHttpError(
+        createApiError(
           transactionInfo.errorType || 500,
           transactionInfo.message,
+          transactionInfo.errorCode,
         ),
       );
     }

@@ -29,6 +29,13 @@
       "when": 1798469108870,
       "tag": "0003_suggested_transactions",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798470463463,
+      "tag": "0004_reimbursement_integrity",
+      "breakpoints": true
     }
   ]
 }

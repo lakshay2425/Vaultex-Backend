@@ -11,6 +11,7 @@ import {
 import { SettingsRejected, owned, hashPayload } from "./settingsHelpers.js";
 import { lockSuggestedUser, assertSuggestedLimit, insertSuggested, findRequestKey } from "./suggestedHelpers.js";
 import { lockOwnedOccasions, insertOccasionEntries } from "./occasionHelpers.js";
+import { totalForExpense, expenseSummary, reimbursedForTransaction } from "./reimbursementHelpers.js";
 import { normalizeCategory } from "../utilis/category.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
 import { asPaiseNumber } from "../utilis/paise.js";
@@ -18,12 +19,13 @@ export { asPaiseNumber } from "../utilis/paise.js";
 
 const sign = (amount, type) => (type === "income" ? amount : -amount);
 
-const view = ({ transaction: t, category, balance, idempotencyKey }) => {
+const view = ({ transaction: t, category, balance, idempotencyKey, reimbursedPaise }) => {
     const { id, idempotencyKeyId, idempotencyType, amount, ...rest } = t;
     return {
         _id: id,
         ...rest,
         amount: asPaiseNumber(amount),
+        ...expenseSummary(t, reimbursedPaise),
         category,
         balance,
         idempotencyKey,
@@ -37,6 +39,7 @@ const selectRows = (database) =>
             category: categories.label,
             balance: balances.label,
             idempotencyKey: idempotencyKeys.key,
+            reimbursedPaise: reimbursedForTransaction,
         })
         .from(transactions)
         .innerJoin(categories, eq(categories.id, transactions.categoryId))
@@ -431,6 +434,11 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                         userId,
                     );
                     if (!old) return null;
+                    // Original balance is already locked, so reimbursements for
+                    // this expense cannot concurrently change the active total.
+                    if (old.type === "expense" && updateData.amount !== undefined &&
+                        BigInt(updateData.amount) < await totalForExpense(tx,userId,transactionId))
+                        return {errorType:409,errorCode:"EXPENSE_BELOW_REIMBURSEMENTS",message:"Expense cannot be reduced below active reimbursements"};
                     const changes = { updatedAt: new Date() };
                     if (updateData.description !== undefined)
                         changes.description = updateData.description;
@@ -485,14 +493,10 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
         runDbOperation(
             () =>
                 database.transaction(async (tx) => {
-                    if (
-                        !(await lockTransactionBalance(
-                            tx,
-                            transactionId,
-                            userId,
-                        ))
-                    )
-                        return false;
+                    const current = await lockTransactionBalance(tx,transactionId,userId);
+                    if (!current) return false;
+                    if(current.type==="expense" && await totalForExpense(tx,userId,transactionId)>0n)
+                        return {errorType:409,errorCode:"EXPENSE_HAS_REIMBURSEMENTS",message:"Delete active reimbursements before deleting this expense"};
                     const [old] = await tx
                         .update(transactions)
                         .set({ deletedAt, updatedAt: deletedAt })
@@ -552,6 +556,7 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                     type: transactions.type,
                     amount: sql`sum(${transactions.amount})::text`,
                     count: sql`count(*)::text`,
+                    reimbursed: sql`coalesce(sum((${reimbursedForTransaction})::numeric),0)::text`,
                 })
                 .from(transactions)
                 .innerJoin(
@@ -567,12 +572,13 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                 .groupBy(categories.label, transactions.type);
             let income = 0n,
                 expense = 0n,
+                reimbursed = 0n,
                 count = 0n;
             const categoryMap = new Map();
             for (const r of rows) {
                 const n = BigInt(r.amount);
                 if (r.type === "income") income += n;
-                else expense += n;
+                else { expense += n; reimbursed += BigInt(r.reimbursed); }
                 count += BigInt(r.count);
                 categoryMap.set(
                     r.category,
@@ -585,6 +591,8 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                         {
                             totalIncome: asPaiseNumber(income),
                             totalExpense: asPaiseNumber(expense),
+                            totalReimbursedPaise: asPaiseNumber(reimbursed),
+                            netExpensePaise: asPaiseNumber(expense-reimbursed),
                             count: asPaiseNumber(count),
                         },
                     ],

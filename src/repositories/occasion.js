@@ -29,6 +29,7 @@ import {
   owned,
   SettingsRejected,
 } from "./settingsHelpers.js";
+import { expenseSummary, reimbursedForTransaction } from "./reimbursementHelpers.js";
 import { findRequestKey } from "./suggestedHelpers.js";
 import {
   lockOwnedOccasions,
@@ -66,6 +67,8 @@ const summary = (row, totals) => ({
   transactionCount: asPaiseNumber(totals?.transactionCount ?? 0),
   totalExpensePaise: asPaiseNumber(totals?.totalExpensePaise ?? 0),
   totalIncomePaise: asPaiseNumber(totals?.totalIncomePaise ?? 0),
+  totalReimbursedPaise: asPaiseNumber(totals?.totalReimbursedPaise ?? 0),
+  netExpensePaise: asPaiseNumber(BigInt(totals?.totalExpensePaise ?? 0)-BigInt(totals?.totalReimbursedPaise ?? 0)),
 });
 
 async function summaries(database, userId, rows) {
@@ -78,6 +81,7 @@ async function summaries(database, userId, rows) {
       transactionCount: sql`count(${transactions.id})::text`,
       totalExpensePaise: sql`coalesce(sum(${transactions.amount}) filter (where ${transactions.type} = 'expense'), 0)::text`,
       totalIncomePaise: sql`coalesce(sum(${transactions.amount}) filter (where ${transactions.type} = 'income'), 0)::text`,
+      totalReimbursedPaise: sql`coalesce(sum((${reimbursedForTransaction})::numeric) filter (where ${transactions.type} = 'expense'), 0)::text`,
     })
     .from(occasionEntries)
     .innerJoin(
@@ -109,6 +113,7 @@ const transactionSelect = (database) =>
       category: categories.label,
       balance: balances.label,
       idempotencyKey: idempotencyKeys.key,
+      reimbursedPaise: reimbursedForTransaction,
     })
     .from(transactions)
     .innerJoin(
@@ -139,6 +144,7 @@ const transactionView = (row) => {
     _id: id,
     ...rest,
     amount: asPaiseNumber(amount),
+    ...expenseSummary(row.txn,row.reimbursedPaise),
     category: row.category,
     balance: row.balance,
     idempotencyKey: row.idempotencyKey,
