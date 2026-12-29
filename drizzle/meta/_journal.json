@@ -36,6 +36,13 @@
       "when": 1798470463463,
       "tag": "0004_reimbursement_integrity",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798536002758,
+      "tag": "0005_transaction_pagination_indexes",
+      "breakpoints": true
     }
   ]
 }

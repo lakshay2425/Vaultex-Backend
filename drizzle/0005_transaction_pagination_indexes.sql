@@ -1,0 +1,2 @@
+CREATE INDEX "txn_user_active_date_id" ON "transactions" USING btree ("user_id","date" DESC NULLS LAST,"id" DESC NULLS LAST) WHERE "transactions"."deleted_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "txn_user_balance_active_date_id" ON "transactions" USING btree ("user_id","balance_id","date" DESC NULLS LAST,"id" DESC NULLS LAST) WHERE "transactions"."deleted_at" IS NULL;

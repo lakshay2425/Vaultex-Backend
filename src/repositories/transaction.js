@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, isNull, desc, sql } from "drizzle-orm";
+import { and, eq, isNull, desc, sql, inArray, or } from "drizzle-orm";
 import { db } from "../config/postgres.js";
 import {
     balances,
@@ -15,6 +15,7 @@ import { totalForExpense, expenseSummary, reimbursedForTransaction } from "./rei
 import { normalizeCategory } from "../utilis/category.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
 import { asPaiseNumber } from "../utilis/paise.js";
+import { encodeTransactionCursor, TRANSACTION_PAGE_SIZE } from "../utilis/transactionPagination.js";
 export { asPaiseNumber } from "../utilis/paise.js";
 
 const sign = (amount, type) => (type === "income" ? amount : -amount);
@@ -32,7 +33,7 @@ const view = ({ transaction: t, category, balance, idempotencyKey, reimbursedPai
     };
 };
 
-const selectRows = (database) =>
+const selectRows = (database, extra = {}) =>
     database
         .select({
             transaction: transactions,
@@ -40,6 +41,7 @@ const selectRows = (database) =>
             balance: balances.label,
             idempotencyKey: idempotencyKeys.key,
             reimbursedPaise: reimbursedForTransaction,
+            ...extra,
         })
         .from(transactions)
         .innerJoin(categories, eq(categories.id, transactions.categoryId))
@@ -377,6 +379,61 @@ export const createTransactionRepository = ({ database, runDbOperation }) => ({
                 ).map(view),
             "Failed to fetch transactions",
         ),
+
+    findPageForUser: (input) =>
+        runDbOperation(async () => {
+            const { userId, type, balanceId, categoryIds, search, startDate, endDate, timeZone, boundary } = input;
+            if (balanceId) {
+                const [balance] = await database.select({ id: balances.id }).from(balances)
+                    .where(owned(balances, userId, balanceId));
+                if (!balance) return { errorType: 404, message: "Balance not found" };
+            }
+            if (categoryIds?.length) {
+                const found = await database.select({ id: categories.id }).from(categories)
+                    .where(and(eq(categories.userId, userId), inArray(categories.id, categoryIds)));
+                if (found.length !== categoryIds.length) return { errorType: 404, message: "Category not found" };
+            }
+            // Literal partial search (not SQL wildcard input); the category is the
+            // displayed transaction label, since the ledger has no title column.
+            const pattern = search ? `%${search.replace(/[!%_]/g, "!$&")}%` : null;
+            let rows;
+            try {
+                rows = await selectRows(database, {
+                    // PostgreSQL timestamps can be more precise than JS Date.
+                    cursorDate: sql`to_char(${transactions.date} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+                })
+                    .where(and(
+                        eq(transactions.userId, userId),
+                        isNull(transactions.deletedAt),
+                        // Whole local-calendar days; half-open interval handles DST.
+                        sql`${transactions.date} >= (${startDate}::date::timestamp AT TIME ZONE ${timeZone})`,
+                        sql`${transactions.date} < ((${endDate}::date + 1)::timestamp AT TIME ZONE ${timeZone})`,
+                        type ? eq(transactions.type, type) : undefined,
+                        balanceId ? eq(transactions.balanceId, balanceId) : undefined,
+                        categoryIds?.length ? inArray(transactions.categoryId, categoryIds) : undefined,
+                        pattern ? or(
+                            sql`${transactions.description} ILIKE ${pattern} ESCAPE '!'`,
+                            sql`${categories.label} ILIKE ${pattern} ESCAPE '!'`,
+                        ) : undefined,
+                        boundary ? sql`(${transactions.date}, ${transactions.id}) < (${boundary.date}::timestamptz, ${boundary.id}::uuid)` : undefined,
+                    ))
+                    .orderBy(sql`${transactions.date} DESC NULLS LAST`, sql`${transactions.id} DESC NULLS LAST`)
+                    .limit(TRANSACTION_PAGE_SIZE + 1);
+            } catch (error) {
+                // A client/browser may support a newer IANA name than the DB.
+                if (error.code === "22023" || error.cause?.code === "22023")
+                    return { errorType: 400, message: "Invalid time zone" };
+                throw error;
+            }
+            const hasMore = rows.length > TRANSACTION_PAGE_SIZE;
+            const items = rows.slice(0, TRANSACTION_PAGE_SIZE);
+            const last = items.at(-1);
+            return {
+                transactions: items.map(view),
+                hasMore,
+                nextCursor: hasMore ? encodeTransactionCursor(last.cursorDate, last.transaction.id, input) : null,
+            };
+        }, "Failed to fetch transaction page"),
 
     create: (input) =>
         createGuarded(database, runDbOperation, async (tx) => {
