@@ -2,11 +2,14 @@ export const getUserTransactionsService = async (
   input,
   { transactionRepository },
 ) => {
-  const transactions = await transactionRepository.findForUser(input);
+  const result = input.pagination === "cursor"
+    ? await transactionRepository.findPageForUser(input)
+    : { transactions: await transactionRepository.findForUser(input) };
+  if (result.errorType) return { success: false, ...result };
   return {
     success: true,
     message: "Transactions fetched successfully",
-    data: { transactions },
+    data: result,
   };
 };
 

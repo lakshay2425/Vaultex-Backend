@@ -59,6 +59,10 @@ export const transactions = pgTable(
     index("txn_balance_deleted_date").on(t.balanceId, t.deletedAt, t.date),
     index("txn_user_deleted_date").on(t.userId, t.deletedAt, t.date),
     index("txn_category").on(t.categoryId),
+    index("txn_user_active_date_id").on(t.userId, t.date.desc(), t.id.desc())
+      .where(sql`${t.deletedAt} IS NULL`),
+    index("txn_user_balance_active_date_id").on(t.userId, t.balanceId, t.date.desc(), t.id.desc())
+      .where(sql`${t.deletedAt} IS NULL`),
     uuidv7IdCheck("transaction_id_uuidv7", t.id),
   ],
 );

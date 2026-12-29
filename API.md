@@ -406,14 +406,33 @@ All transaction endpoints are scoped to the authenticated user. Transactions ret
 
 ### 7.1 `GET /api/transactions`
 
-List the current user's active transactions (newest date first).
+List the current user's active personal transactions (no lab/soft-deleted rows).
+
+**Paginated contract (opt in for new clients):** set `pagination=cursor`. Up to 20 records are returned, sorted by immutable transaction `date DESC, id DESC`. A 21st matching row determines `hasMore`; use the returned opaque `nextCursor` with unchanged filters. Missing dates mean the current month in the requested time zone (UTC if omitted). Without pagination opt-in, existing type/category consumers retain full unpaginated results and shape, including legacy dashboard/occasion/PWA tabs during rollout.
+
+| Paginated parameter | Rules |
+|---|---|
+| `pagination` | Required value `cursor` |
+| `startDate`, `endDate` | Both or neither, YYYY-MM-DD valid calendar days (leap years respected); start <= end; both inclusive in the selected time zone. |
+| `timeZone` | IANA timezone (e.g. Asia/Kolkata, America/New_York); UTC default. DST-safe half-open SQL interval. |
+| `balanceId` | Optional owned UUIDv7 (omit to include all balances); missing/foreign returns 404. |
+| `type` | income or expense; omit for both. |
+| `categoryIds` | Optional repeated UUIDv7 query parameter, ANY selected owned category (max 100); missing/foreign returns 404. |
+| `search` | Optional trimmed text up to 200 chars; case-insensitive literal substring in description or displayed category label (no separate transaction title column). |
+| `cursor` | Optional opaque `nextCursor` from previous response. A malformed cursor or changing filters/owner returns 400; reset cursor after changing filters. |
+
+Example: `GET /api/transactions?pagination=cursor&startDate=2024-02-01&endDate=2024-02-29&timeZone=Asia%2FKolkata&type=expense&categoryIds=<uuid>&categoryIds=<uuid>&search=metro`
+
+Response: `{ "success": true, "message": "Transactions fetched successfully", "transactions": [...], "hasMore": true, "nextCursor": "opaque-token" }`. The final/empty page returns `hasMore:false,nextCursor:null`; no total count. Paginated responses carry `Cache-Control: no-store`. Cursors preserve PostgreSQL microsecond precision even though JSON timestamps use milliseconds. Each request re-checks access, and the boundary does not depend on the original transaction still existing.
+
+Run migration `0005_transaction_pagination_indexes.sql` using `npm run db:migrate` before deploying. Two additive partial indexes support the owner/date and owner/balance/date keyset scans; prior indexes remain. Roll out backend first, then the frontend which explicitly opts in. Existing clients remain unpaginated; roll back frontend before backend. The current analytics and full-list APIs are unchanged.
 
 | Item | Value |
 |---|---|
 | Auth | Required |
 | Rate limited | Yes |
 
-#### Query parameters
+#### Legacy query parameters (without pagination)
 
 | Param | Type | Required | Rules |
 |---|---|---|---|

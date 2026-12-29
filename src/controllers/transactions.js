@@ -4,7 +4,10 @@ import {
   updateTransactionSchema,
   idempotencyHeaderSchema,
   getTransactionsQuerySchema,
+  getTransactionPageQuerySchema,
+  hasPageQuery,
 } from "../validationSchemas/transaction.js";
+import { resolveTransactionPageQuery } from "../utilis/transactionPagination.js";
 import { returnResponse } from "../utilis/returnResponse.js";
 import createHttpError from "http-errors";
 import { createApiError } from "../utilis/apiError.js";
@@ -18,19 +21,19 @@ import {
 export const getUserTransactions = async (req, res, next) => {
   try {
     const userId = req.user.userId;
-    const validatedQuery = getTransactionsQuerySchema.safeParse(req.query);
+    const paginated = hasPageQuery(req.query);
+    const validatedQuery = (paginated
+      ? getTransactionPageQuerySchema : getTransactionsQuerySchema).safeParse(req.query);
     if (!validatedQuery.success) {
       return next(createHttpError(400, "Invalid query parameters"));
     }
 
-    const transactionInfo = await getUserTransactionsService(
-      {
-        userId,
-        type: validatedQuery.data.type?.toLowerCase(),
-        category: validatedQuery.data.category,
-      },
-      { transactionRepository },
-    );
+    const input = paginated
+      ? resolveTransactionPageQuery({ userId, ...validatedQuery.data })
+      : { userId, ...validatedQuery.data };
+    if (!input) return next(createHttpError(400, "Invalid cursor for these filters"));
+
+    const transactionInfo = await getUserTransactionsService(input, { transactionRepository });
 
     if (!transactionInfo.success) {
       return next(
@@ -42,7 +45,8 @@ export const getUserTransactions = async (req, res, next) => {
       );
     }
 
-    returnResponse(transactionInfo.message, res, 200, transactionInfo.data);
+    returnResponse(transactionInfo.message, res, 200, transactionInfo.data,
+      paginated ? { "Cache-Control": "no-store" } : {});
   } catch (error) {
     next(error);
   }

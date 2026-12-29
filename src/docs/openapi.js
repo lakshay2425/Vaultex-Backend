@@ -534,17 +534,28 @@ export const openApiDocument = {
     "/api/transactions": {
       get: moneyOperation({
         summary: "List own active transactions",
+        description: "Opt into cursor pagination with pagination=cursor for up to 20 newest-first transactions. Omit dates for the current calendar month in timeZone (UTC by default), or supply both valid inclusive dates. Search and ownership filters precede paging. Unpaginated legacy type/category callers retain the original contract.",
         parameters: [
+          { name: "pagination", in: "query", schema: { type: "string", enum: ["cursor"] } },
           { name: "type", in: "query", schema: type },
-          { name: "category", in: "query", schema: text },
+          { name: "category", in: "query", schema: text, description: "Legacy unpaginated category text only" },
+          { name: "startDate", in: "query", schema: { type: "string", format: "date" }, description: "Inclusive local calendar date; requires endDate and pagination=cursor" },
+          { name: "endDate", in: "query", schema: { type: "string", format: "date" }, description: "Inclusive local calendar date; requires startDate and pagination=cursor" },
+          { name: "timeZone", in: "query", schema: { type: "string", default: "UTC", maxLength: 100 }, description: "IANA time zone, e.g. Asia/Kolkata; paginated only" },
+          { name: "balanceId", in: "query", schema: uuid, description: "Owned balance UUIDv7; paginated only" },
+          { name: "categoryIds", in: "query", style: "form", explode: true, schema: { type: "array", maxItems: 100, items: uuid }, description: "Repeat parameter for ANY owned category; paginated only" },
+          { name: "search", in: "query", schema: { type: "string", maxLength: 200 }, description: "Literal case-insensitive partial match against description or displayed category label; paginated only" },
+          { name: "cursor", in: "query", schema: { type: "string", minLength: 1, maxLength: 512 }, description: "Returned opaque nextCursor; reuse all other filters; paginated only" },
         ],
         responses: {
-          200: moneyResponse(
-            "Transactions",
+          200: moneyResponse("Transactions", { oneOf: [
+            { ...envelope({ transactions: { type: "array", items: ref("Transaction") } }), additionalProperties: false },
             envelope({
-              transactions: { type: "array", items: ref("Transaction") },
+              transactions: { type: "array", maxItems: 20, items: ref("Transaction") },
+              hasMore: { type: "boolean" },
+              nextCursor: { type: "string", nullable: true },
             }),
-          ),
+          ] }),
         },
       }),
       post: moneyOperation({

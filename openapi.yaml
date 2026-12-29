@@ -2439,55 +2439,138 @@ paths:
     get:
       summary: List own active transactions
       tags:
-        - Transactions
+      - Transactions
       security:
-        - cookieAuth: []
+      - cookieAuth: []
       parameters:
-        - name: X-Vaultex-Money-Unit
-          in: header
-          required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
-          schema:
+      - name: X-Vaultex-Money-Unit
+        in: header
+        required: true
+        description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+        schema:
+          type: string
+          enum:
+          - paise
+      - name: pagination
+        in: query
+        schema:
+          type: string
+          enum:
+          - cursor
+      - name: type
+        in: query
+        schema:
+          type: string
+          enum:
+          - income
+          - expense
+      - name: category
+        in: query
+        schema:
+          type: string
+        description: Legacy unpaginated category text only
+      - name: startDate
+        in: query
+        schema:
+          type: string
+          format: date
+        description: Inclusive local calendar date; requires endDate and pagination=cursor
+      - name: endDate
+        in: query
+        schema:
+          type: string
+          format: date
+        description: Inclusive local calendar date; requires startDate and pagination=cursor
+      - name: timeZone
+        in: query
+        schema:
+          type: string
+          default: UTC
+          maxLength: 100
+        description: IANA time zone, e.g. Asia/Kolkata; paginated only
+      - name: balanceId
+        in: query
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        description: Owned balance UUIDv7; paginated only
+      - name: categoryIds
+        in: query
+        style: form
+        explode: true
+        schema:
+          type: array
+          maxItems: 100
+          items:
             type: string
-            enum:
-              - paise
-        - name: type
-          in: query
-          schema:
-            type: string
-            enum:
-              - income
-              - expense
-        - name: category
-          in: query
-          schema:
-            type: string
+            format: uuid
+            pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        description: Repeat parameter for ANY owned category; paginated only
+      - name: search
+        in: query
+        schema:
+          type: string
+          maxLength: 200
+        description: Literal case-insensitive partial match against description or displayed category label; paginated only
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+        description: Returned opaque nextCursor; reuse all other filters; paginated only
+      description: Opt into cursor pagination with pagination=cursor for up to 20 newest-first transactions. Omit dates for the current calendar month in timeZone (UTC by default), or supply both valid inclusive dates. Search and ownership filters precede paging. Unpaginated legacy type/category callers retain the original contract.
       responses:
         '200':
           description: Transactions
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  message:
-                    type: string
-                  transactions:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Transaction'
-                required:
+                oneOf:
+                - type: object
+                  properties:
+                    success:
+                      type: boolean
+                    message:
+                      type: string
+                    transactions:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Transaction'
+                  required:
                   - success
                   - message
                   - transactions
+                  additionalProperties: false
+                - type: object
+                  properties:
+                    success:
+                      type: boolean
+                    message:
+                      type: string
+                    transactions:
+                      type: array
+                      maxItems: 20
+                      items:
+                        $ref: '#/components/schemas/Transaction'
+                    hasMore:
+                      type: boolean
+                    nextCursor:
+                      type: string
+                      nullable: true
+                  required:
+                  - success
+                  - message
+                  - transactions
+                  - hasMore
+                  - nextCursor
           headers:
             X-Vaultex-Money-Unit:
               schema:
                 type: string
                 enum:
-                  - paise
+                - paise
         '400':
           description: Invalid request, missing login cookie, insufficient balance or invalid state
           content:

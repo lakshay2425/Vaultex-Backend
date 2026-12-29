@@ -231,3 +231,11 @@ Auth cryptographic verification, browser login and deployment still need staging
 | Real PostgreSQL simultaneous creates on separate receiving balances | cumulative cap enforced; same-key retries credit once |
 | Real PostgreSQL concurrent receiving move, ordinary debit/reversal, repeated delete, original delete/create race | no overdraft, duplicate credit/debit, or reimbursement against deleted expense |
 | Unexpected historical reimbursement migration rows | explicit failure; no fabricated mapping, no destructive backfill |
+
+
+### Paginated personal transaction listing
+- Public HTTP app, synthetic auth and isolated PostgreSQL/PGlite: explicit current/older-month filters, 20-result pages and stable date/ID cursor through ties and exact microseconds; continuation after soft-deleted boundary.
+- DST and local-calendar midnight edges, leap day validation, invalid dates/ranges/time zones/cursor, query shape and mismatched filter/owner rejection.
+- Ownership of selected balance/categories, ANY category filter, case-insensitive literal partial description/category display label, type filters and no personal lab/deleted/foreign leaks.
+- Empty and final page metadata, unpaginated legacy type/category response without silent truncation, no-store header, additive partial index migration.
+- Same test runs against native PostgreSQL when `VAULTEX_TEST_POSTGRES_URL` points to the disposable CI server; otherwise PGlite.

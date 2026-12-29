@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isTimeZone, validCalendarDate } from "../utilis/transactionPagination.js";
 
 export const balanceIdSchema = z
   .string()
@@ -70,6 +71,31 @@ export const getTransactionsQuerySchema = z.object({
   type: z.enum(["income", "expense"]).optional(),
   category: z.string().trim().min(1).optional(),
 });
+
+const calendarDateSchema = z.string().refine(validCalendarDate, "Invalid calendar date");
+
+export const getTransactionPageQuerySchema = z.strictObject({
+  pagination: z.literal("cursor"),
+  startDate: calendarDateSchema.optional(),
+  endDate: calendarDateSchema.optional(),
+  timeZone: z.string().max(100).refine(isTimeZone, "Invalid time zone").default("UTC"),
+  type: z.enum(["income", "expense"]).optional(),
+  balanceId: balanceIdSchema.optional(),
+  categoryIds: z.union([balanceIdSchema, z.array(balanceIdSchema).min(1).max(100)])
+    .transform((ids) => [...new Set(Array.isArray(ids) ? ids : [ids])].sort())
+    .optional(),
+  search: z.string().trim().max(200).refine((value) => !value.includes("\0"), "Invalid search").optional(),
+  cursor: z.string().min(1).max(512).optional(),
+}).refine(
+  ({ startDate, endDate }) =>
+    (startDate === undefined && endDate === undefined) ||
+    (startDate !== undefined && endDate !== undefined && startDate <= endDate),
+  "Provide both dates in chronological order",
+);
+
+export const hasPageQuery = (query) =>
+  ["pagination", "startDate", "endDate", "timeZone", "balanceId", "categoryIds", "search", "cursor"]
+    .some((key) => Object.hasOwn(query, key));
 
 export const idempotencyHeaderSchema = z.object({
   idempotencyKey: z.string().trim().min(1).max(255),
