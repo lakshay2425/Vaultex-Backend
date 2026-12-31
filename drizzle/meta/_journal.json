@@ -43,6 +43,13 @@
       "when": 1798536002758,
       "tag": "0005_transaction_pagination_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798696790941,
+      "tag": "0006_balance_transfers",
+      "breakpoints": true
     }
   ]
 }

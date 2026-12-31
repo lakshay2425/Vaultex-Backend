@@ -11,3 +11,5 @@ export { suggestedTransactions } from "./postgres/suggested-transactions.js";
 export { reimbursements } from "./postgres/reimbursements.js";
 export { occasions } from "./postgres/occasions.js";
 export { occasionEntries } from "./postgres/occasion-entries.js";
+
+export { transfers } from "./postgres/transfers.js";

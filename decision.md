@@ -1,6 +1,6 @@
 # Vaultex architecture and product decision log
 
-**Snapshot:** 31 December 2026. Covers the initial backend/frontend PRs through backend #12 and frontend #9, plus later agreed design discussions. This is a rationale/reference log, not a release announcement or the API contract. [API.md](API.md), [OpenAPI](openapi.yaml), [testers.md](testers.md), the corresponding PRs and implementation remain the contract/test references. Existing historical MongoDB decisions are retained below; later decisions explicitly supersede cache/locking/lab behavior. The [frontend's original decision log](https://github.com/lakshay2425/Vaultex-Frontend/blob/26b06238f743be8edddc561f8671ade8515c6c7b/decision.md) and [offline notes](https://github.com/lakshay2425/Vaultex-Frontend/blob/26b06238f743be8edddc561f8671ade8515c6c7b/offline.md) remain companion sources.
+**Snapshot:** 31 December 2026. Covers the initial backend/frontend PRs through backend #12 and frontend #9, plus later agreed design discussions and the transfer feature branch. This is a rationale/reference log, not a release announcement or the API contract. [API.md](API.md), [OpenAPI](openapi.yaml), [testers.md](testers.md), the corresponding PRs and implementation remain the contract/test references. Existing historical MongoDB decisions are retained below; later decisions explicitly supersede cache/locking/lab behavior. The [frontend's original decision log](https://github.com/lakshay2425/Vaultex-Frontend/blob/26b06238f743be8edddc561f8671ade8515c6c7b/decision.md) and [offline notes](https://github.com/lakshay2425/Vaultex-Frontend/blob/26b06238f743be8edddc561f8671ade8515c6c7b/offline.md) remain companion sources.
 
 ## Index
 
@@ -25,6 +25,7 @@
 - [VTX-019 Proposed balance reconciliation and discrepancies](#vtx-019-proposed-balance-reconciliation-and-discrepancies)
 - [VTX-020 Stacked release and deployment discipline](#vtx-020-stacked-release-and-deployment-discipline)
 - [VTX-021 Decision log maintenance](#vtx-021-decision-log-maintenance)
+- [VTX-022 Transfer and reversal implementation](#vtx-022-transfer-and-reversal-implementation)
 
 ### Historical MongoDB decisions (preserved)
 
@@ -53,7 +54,7 @@ The links below were checked against GitHub PR history at the snapshot; **merged
 | [#11](https://github.com/lakshay2425/Vaultex-Backend/pull/11) | [#8](https://github.com/lakshay2425/Vaultex-Frontend/pull/8) | Reimbursements; open |
 | [#12](https://github.com/lakshay2425/Vaultex-Backend/pull/12) | [#9](https://github.com/lakshay2425/Vaultex-Frontend/pull/9) | Transaction filters and cursor; open |
 
-A newer architectural decision may be accepted but not yet implemented. Read [transfers](#vtx-017-proposed-immutable-balance-transfers-and-reversal), [deletion](#vtx-018-proposed-confirmation-and-deletion-policy) and [reconciliation](#vtx-019-proposed-balance-reconciliation-and-discrepancies) as planned work only.
+A newer architectural decision may be accepted but not yet implemented. [Transfers](#vtx-017-proposed-immutable-balance-transfers-and-reversal) are implemented on the feature branch (VTX-022; not shipped). The broader [deletion](#vtx-018-proposed-confirmation-and-deletion-policy) and [reconciliation](#vtx-019-proposed-balance-reconciliation-and-discrepancies) policies remain planned work only.
 
 ## VTX-001 Product origin and scope
 
@@ -127,7 +128,7 @@ Split the schema per table; shared fresh reusable entity/timestamp builders and 
 **Status:** implemented in staging [BE #4](https://github.com/lakshay2425/Vaultex-Backend/pull/4), protected by tests [BE #5](https://github.com/lakshay2425/Vaultex-Backend/pull/5). Current branch behavior described in [API.md](API.md); earlier user-level lock and process-local cache documentation is superseded.
 
 - Balance rows in PostgreSQL are authoritative. Controller performs input/idempotency-key format checks; services/repositories use authenticated user ID and owned balance ID. Acquire SELECT ... FOR UPDATE on that particular row within the same DB transaction; debit/credit ledger adjustment and transaction/idempotency record commit atomically. Update/delete derive the balance from the existing transaction and re-read active row under lock. A deleted transaction is not editable and repeated deletion must not adjust the balance twice.
-- Normal operations use the waiting lock (not NOWAIT); same-balance writes serialize, different balances can proceed independently except for shared category/idempotency contention. No in-memory user mutex in normal paths. Multi-account paths (reimbursements now, transfers proposed) sort IDs ascending and lock all needed rows in one consistent order regardless of direction, then re-read relevant records; never add a smaller lock later without releasing/retrying.
+- Normal operations use the waiting lock (not NOWAIT); same-balance writes serialize, different balances can proceed independently except for shared category/idempotency contention. No in-memory user mutex in normal paths. Multi-account paths (reimbursements and the new transfer feature branch) sort IDs ascending and lock all needed rows in one consistent order regardless of direction, then re-read relevant records; never add a smaller lock later without releasing/retrying.
 - Idempotency row key is unique (userId, type, key), with typed composite ownership FK and validated real lowercase SHA-256 hash, no nullable/dummy historical digest. Hash validated semantic payload including balance and category, amount/type/date/description and normalized optional links. Same key/same payload returns previous result; same key/different payload returns 409. User+operation scope separates unrelated operation keys, and DB uniqueness handles races across disjoint balances. A failed request must roll back both claim and balance effects. Frontend retries unchanged original payload with the original key, but new action/new payload uses a new key. Avoid relying on key uniqueness without payload comparison or volatile client-side dedupe.
 
 **Why:** ephemeral mutex/cache are not shared by processes and can become stale; per-user database lock would unnecessarily serialize unrelated personal accounts. Row locks preserve actual ledger integrity, and tests must prove replay and race outcomes rather than just HTTP success.
@@ -238,7 +239,7 @@ Currently reducing original expense below active total or deleting an expense wi
 
 ## VTX-017 Proposed immutable balance transfers and reversal
 
-**Status:** agreed design (Dec 31), **not implemented**. No transfer migration, endpoint, UI, or schema in backend #12 or frontend #9.
+**Status:** agreed design (Dec 31); implemented on the transfer feature branch after backend #13, pending review/merge/deployment. See VTX-022. Earlier #12 and frontend #9 do not contain transfers.
 
 **Decision:** a separate transfer history table, not an artificial income+expense transaction pair. Transfers move money from one user's personal balance to another, not spending/earning. Data: UUIDv7, userId, sourceBalanceId, destinationBalanceId, amount in positive paise, timestamps, and typed idempotency reference; owner-composite restrictive FKs on both account references, distinct source/destination check. Index both owner+source and owner+destination for history/reconciliation, checking existing indexes first. New schema through additive migration, no retroactive edits to released migrations.
 
@@ -278,7 +279,7 @@ After transfers exist, compare stored authoritative balances against active inco
 
 **Status:** approved workflow, deployment automation design proposed in [DEPLOYMENT.md](DEPLOYMENT.md); no production deployment or image publication from this document.
 
-Review/migrate/test/merge deliberately on staging, then promote main. Backend #3 already merged to staging and main via #6; #4/#5/#7 and FE #2–4 merged to staging. Owner indicated PR review Jan 1 and Jan 3. Later backend #8→#9→#10→#11→#12 and frontend #5→#6→#7→#8→#9 open as of snapshot; PR target is immediate predecessor, review stack bottom-up, retarget after merge if GitHub doesn't automatically, and test paired contracts. Merged is not proof of deployment; main remains earlier Mongo-era in observed history, user owns cutover. Apply normal Drizzle schema migrations before matching frontend rollout (0000 UUIDv7, 0001 lab storage, 0002 initial-category, 0003 templates, #10 uses existing occasion schema, 0004 reimbursements, 0005 listing indexes; #5/#8 docs/lifecycle no schema). Never rerun destructive legacy import after real ledger activity.
+Review/migrate/test/merge deliberately on staging, then promote main. Backend #3 already merged to staging and main via #6; #4/#5/#7 and FE #2–4 merged to staging. Owner indicated PR review Jan 1 and Jan 3. Later backend #8→#9→#10→#11→#12 and frontend #5→#6→#7→#8→#9 open as of snapshot; PR target is immediate predecessor, review stack bottom-up, retarget after merge if GitHub doesn't automatically, and test paired contracts. Merged is not proof of deployment; main remains earlier Mongo-era in observed history, user owns cutover. Apply normal Drizzle schema migrations before matching frontend rollout (0000 UUIDv7, 0001 lab storage, 0002 initial-category, 0003 templates, #10 uses existing occasion schema, 0004 reimbursements, 0005 listing indexes, 0006 balance transfers; #5/#8 docs/lifecycle no schema). Never rerun destructive legacy import after real ledger activity.
 
 Proposed CI/CD: build pinned image after successful quality gates, push registry (GHCR preferred, alternatives Docker Hub/cloud/self-hosted), record immutable digest/revision, Coolify authenticated deploy webhook, verify live readiness and actual revision before traffic promotion. Successful webhook only queues deployment. No mutable latest tags, no unreviewed auto-deploy on PRs, separate environments/read-only pull credentials, separate least-privilege tokens. Verify failing readiness retains healthy prior version and drain with container grace above 10s. Do not enable overlapping incompatible clients/writers on breaking Mongo→Postgres transition. Readiness health and security checks won't prove expected revision or schema compatibility, so stage an explicit revision/ready gate test.
 
@@ -291,6 +292,18 @@ Proposed CI/CD: build pinned image after successful quality gates, push registry
 **Status:** accepted Dec 31. Keep this central backend file as the cross-repo project decision index. Link companion frontend PRs/docs and preserve previous rationales in historical section below.
 
 For every decision-bearing PR, create decision.md if absent; otherwise append new entry with stable ID/heading, date and status, context/decision/rationale/alternatives+trade-offs/impact (including migration, security, backwards compatibility and tests), references to PRs/files/checks, and any superseded decision IDs. Add corresponding index link at the top in the same commit. Do not rewrite historical decisions or claim proposed features are shipped. Mark an older decision superseded and link replacement; change status only with verified PR/rollout evidence. API.md/OpenAPI and actual code describe machine contracts; this file explains the choices. Update narrow source docs that contradict new behavior in the associated implementation PR rather than silently treating stale history as current behavior. No secrets or user finance data in decision notes.
+
+---
+
+## VTX-022 Transfer and reversal implementation
+
+**Status:** implemented in the transfer feature branch (Dec 31, 2026), stacked on [BE #13](https://github.com/lakshay2425/Vaultex-Backend/pull/13). Not merged or deployed.
+
+**Context and decision:** Implement VTX-017 as a synchronous owner-scoped ledger transfer with additive `0006_balance_transfers.sql`. Keep source/destination balance IDs and exact integer paise, app-generated UUIDv7, timestamps, typed idempotency reference and optional reversal-of reference. The two composite account FKs and the self-owner and typed key FKs are restrictive; a nullable unique reversal-of reference enforces at most one reversal. An application check rejects reversing a reversal and derives the exact opposite amount/accounts from the immutable original. API provides immutable history and reverse, no PATCH/DELETE or status columns. Index owner/created/id and owner/source/created/id plus owner/destination/created/id for history, transfer reference checks and future reconciliation.
+
+**Reasoning and trade-offs:** A single transaction claims the user/type/key using PostgreSQL uniqueness before balance changes, locks both account rows in the same ascending UUID order as reimbursements, checks source funds and safe destination range, writes debit, credit and immutable movement. Idempotent replay resolves before funds/reversal checks; operation-tagged hashes prevent reuse across distinct transfers or a create/reverse combination. Original rows do not change when reversed; history joins the reversal ID and balance labels. Checking reversal existence after locking both rows serializes different-key attempts, backed by the unique database constraint. A separate table avoids inflating ordinary income and expense, at the cost of including both directions when implementing reconciliation later.
+
+**Impact and tests:** No change to existing transaction/occasion/reimbursement deletion policy or balance soft deletion. The narrow balance-deletion reference guard rejects either direction of a committed transfer under the existing row lock (even after reversal). A balance deleted first cannot be transferred into/out of; a transfer committed first prevents deletion. Additive migration leaves existing ledger rows untouched. See [API.md](API.md), [OpenAPI](openapi.yaml), [testers.md](testers.md), and `test/transfers.test.js` for the API, exact-money, concurrency, rollback, auth and replay regression. Deploy reviewed backend migration/contract before paired frontend. VTX-018 broader deletion and VTX-019 reconciliation remain out of scope.
 
 ---
 
