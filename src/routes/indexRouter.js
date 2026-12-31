@@ -5,6 +5,7 @@ import userRouter from "./user.js";
 import { optionalAuth } from "../middleware/authMiddleware.js";
 import analyticsRouter from "./analytics.js";
 import transactionRouter from "./transaction.js";
+import transferRouter from "./transfer.js";
 import balanceRouter from "./balance.js";
 import categoryRouter from "./category.js";
 import suggestedTransactionRouter from "./suggested-transaction.js";
@@ -61,6 +62,14 @@ router.use(
   optionalAuth,
   userRateLimiter,
   transactionRouter,
+);
+
+router.use(
+  "/transfers",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  transferRouter,
 );
 
 export default router;

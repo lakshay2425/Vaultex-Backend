@@ -1,6 +1,6 @@
 # Vaultex — API Contract (v1, PostgreSQL branch)
 
-**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions, /analytics, /balances, /categories and /labs request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. A healthy GET /health returns moneyUnit: paise and the header for no-store preflight; a database outage or shutdown returns 503. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
+**Breaking monetary-unit change:** all request, response, balance, totals and category-breakdown amount values are integer paise (JSON numbers, safe integer only). ₹12.34 = 1234 paise. Frontend sends 1234 and displays 1234 / 100 INR. Require request header X-Vaultex-Money-Unit: paise on every /transactions, /analytics, /balances, /categories, /transfers and /labs request. Old or mismatched clients receive 409 MONEY_UNIT_UPDATE_REQUIRED before persistence. Successful monetary responses carry the same header, exposed via CORS. A healthy GET /health returns moneyUnit: paise and the header for no-store preflight; a database outage or shutdown returns 503. A new frontend must not write to a legacy backend lacking the marker. Reject fractional amounts in paise; no implicit rounding or coercion. Transaction IDs are RFC UUIDv7 strings. The migration imports users only, not transactions.
 
 Use this document to build and integrate a React frontend against the evolved backend.
 
@@ -798,7 +798,7 @@ Personal balances and categories are managed in Settings. The money-unit header 
 
 Amounts are integer paise. Initial amount defaults to 0 and may range from 0 to 100000000000 paise. A positive initial amount creates an income transaction on the new balance with the shared per-user **Initial Amount** category, linked by ID. This category is created only when needed, and its stable marker ensures later deposits reuse the same ID even after rename. A zero initial amount creates no transaction. Balance and initial transaction creation commit atomically. A duplicate balance label returns 409 without adding another transaction. The limit is three personal balances for free or missing plans; any existing Online balance counts. The lab balance does not count. Paid plans are not subject to this cap.
 
-Rename changes the label/key while preserving the balance ID. Delete validates ownership and checks all linked records, including soft-deleted transactions. A linked transaction blocks deletion with 409 `BALANCE_HAS_TRANSACTIONS`. Other dependent records return 409. Foreign or missing balance IDs return 404.
+Rename changes the label/key while preserving the balance ID. Delete validates ownership and checks all linked records, including soft-deleted transactions. A linked transaction blocks deletion with 409 `BALANCE_HAS_TRANSACTIONS`. Either direction of immutable transfer history (including original and reversal) blocks balance deletion with 409 `BALANCE_HAS_TRANSFERS`. Other dependent records return 409. Foreign or missing balance IDs return 404.
 
 ### 7.7 Personal categories
 
@@ -891,7 +891,7 @@ Use this when wiring the client so nothing is missed.
 - [ ] After login → `GET /users/check` → if `exists === false`, `POST /users/profile` with `{ "name": "..." }` (required)
 - [ ] Treat HTTP status as source of truth (do not rely only on `success`)
 - [ ] Handle both error shapes: `{ message }` and `{ error: "Invalid Input" }`
-- [ ] For transactions/categories/lab creates: always send `X-Idempotency-Key`; reuse on uncertain retries
+- [ ] For transaction/category/lab/transfer creates and transfer reversals: always send `X-Idempotency-Key`; reuse on uncertain retries
 - [ ] On `Idempotency-Replay: true` → treat as success
 - [ ] On `409` lock → brief wait + retry
 - [ ] On `429` → backoff / retry later
@@ -926,13 +926,15 @@ Use this when wiring the client so nothing is missed.
 | `PATCH` | `/api/transactions/:transactionId` | Update owned txn |
 | `DELETE` | `/api/transactions/:transactionId` | Soft-delete owned txn |
 | `DELETE` | `/api/labs/transactions` | Hard-delete isolated lab transactions |
+| `GET/POST` | `/api/transfers` | Transfer history / move funds (idempotent) |
+| `POST` | `/api/transfers/:transferId/reverse` | Full reversal (idempotent, once per original) |
 | `GET` | `/api/analytics` | Totals + category breakdown |
 
 ### Out of scope on this backend
 
 - Login / logout / register / password reset (auth service)
 - Admin / multi-user RBAC
-- Pagination / sorting params beyond default date desc
+- Arbitrary sorting or numbered-page pagination (cursor listing is supported)
 - File uploads
 - Webhooks
 
@@ -984,3 +986,15 @@ Normal transaction views include `grossExpensePaise,totalReimbursedPaise,netExpe
 Reimbursement writers lock the original expense balance plus all receiving balance rows in ascending UUID order, then re-read expense and reimbursement. The original balance lock serializes active sums with regular expense edits/deletion. Amount and balance changes, credit, idempotency and soft deletion commit atomically; concurrent receiving-balance moves retry a freshly sorted lock set where necessary.
 
 Apply `npm run db:migrate` for additive migration `0004_reimbursement_integrity.sql`. It adds owner, receiving balance, deletion marker, typed idempotency and owner-constrained references. If previously unused reimbursement table unexpectedly contains historical rows, migration aborts before modifying it; do not invent historical balance mappings or credits. Review and backfill them explicitly. No MongoDB user-data import should be rerun.
+
+## Balance transfers and reversal
+
+Authenticated access, `credentials: include` and the paise money-unit marker are required. The API uses the normal authenticated user rate limiter, not the lab quota. Transfer history is separate from personal income/expense transactions and never contributes to their analytics, counts or occasions.
+
+- `POST /api/transfers` with `X-Idempotency-Key`, body `{ "sourceBalanceId": "<UUIDv7>", "destinationBalanceId": "<UUIDv7>", "amount": 1234 }`. Amount is positive integer paise (maximum 100,000,000,000). Both distinct IDs must identify personal balances owned by the authenticated user. There is no lab transfer. Client-provided extra fields (including user ID, date or reversal target) are invalid.
+- `POST /api/transfers/:transferId/reverse` with `X-Idempotency-Key` and empty body `{}`. The backend derives the exact opposite direction and full amount from the original owned transfer. There is at most one reversal per original, no reversal of a reversal, and no update or delete endpoint. Original and reversal are both retained.
+- Both write routes return 201 `{success:true,message,transfer:{_id,sourceBalanceId,destinationBalanceId,sourceBalance,destinationBalance,amount,createdAt,updatedAt,reversalOfTransferId,reversedByTransferId}}`. Balance labels are derived from current owned account names. An original's `reversalOfTransferId` is null; a reversal's field points to its original. `reversedByTransferId` is derived from the linked reversal (null if none), not a stored status. An identical successful retry returns the same transfer ID and 200 with `Idempotency-Replay: true`, even if current funds are insufficient. A replay may show subsequently renamed labels or a linked reversal.
+- Both operations scope keys by authenticated user and type `transfer`, hashing validated semantic input (including operation and original ID for reversal). Distinct input or create/reverse reuse of the same key returns 409 `IDEMPOTENCY_PAYLOAD_MISMATCH`. Failed attempts roll back the claim and both balance effects.
+- `GET /api/transfers` returns `{success:true,message,transfers:[...],hasMore,nextCursor}`, newest by createdAt then ID descending, maximum 20 per page. Optional `balanceId` includes both incoming/outgoing records; optional opaque `cursor` must be passed unchanged for the same owner/filter. No current-month default. Invalid cursor/query: 400. Foreign/missing valid balance filter: 404. Responses are no-store.
+- Validation failure/missing key/invalid UUID: 400; missing or foreign references: 404. Insufficient debit funds (`INSUFFICIENT_BALANCE`), credit exceeding safe JSON paise range (`BALANCE_LIMIT_EXCEEDED`), already reversed (`TRANSFER_ALREADY_REVERSED`), reversal target itself a reversal (`TRANSFER_IS_REVERSAL`): 409. No mutation on failure. Same-key successful reversal replay precedes duplicate-reversal/funds checks.
+- Apply additive Drizzle migration `0006_balance_transfers.sql` before exposing the new UI. Both balances are locked in ascending UUID order irrespective of direction. Both balance effects, transfer and typed idempotency key commit or roll back together. Existing balance deletion checks transfer references under the same row lock; restrictive owner-composite FKs protect history. No other deletion behavior is changed. Reconciliation and discrepancy recording remain a separate future feature.

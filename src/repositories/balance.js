@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, or, sql } from "drizzle-orm";
 import { db } from "../config/postgres.js";
 import {
   balances,
@@ -7,6 +7,7 @@ import {
   idempotencyKeys,
   suggestedTransactions,
   reimbursements,
+  transfers,
 
 } from "../schema/postgres.js";
 import { dbOperation } from "../utilis/advanceFunctions.js";
@@ -163,6 +164,13 @@ export const createBalanceRepository = ({ database, runDbOperation }) => ({
             .where(owned(balances, userId, id))
             .for("update");
           if (!row) return errorResult(404, "Balance not found");
+          const [transfer] = await tx.select({ id: transfers.id })
+            .from(transfers).where(and(
+              eq(transfers.userId, userId),
+              or(eq(transfers.sourceBalanceId, id), eq(transfers.destinationBalanceId, id)),
+            )).limit(1);
+          if (transfer)
+            return errorResult(409, "Cannot delete a balance with associated transfers", "BALANCE_HAS_TRANSFERS");
           const [linked] = await tx
             .select({ id: transactions.id })
             .from(transactions)

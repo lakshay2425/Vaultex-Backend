@@ -200,6 +200,8 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
             "/api/suggested-transactions/{suggestedTransactionId}",
             "/api/suggested-transactions/{suggestedTransactionId}/use",
             "/api/analytics",
+            "/api/transfers",
+            "/api/transfers/{transferId}/reverse",
             "/api/balances",
             "/api/balances/{balanceId}",
             "/api/categories",

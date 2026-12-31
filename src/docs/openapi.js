@@ -80,7 +80,7 @@ const moneyHeader = {
   in: "header",
   required: true,
   description:
-    "Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.",
+    "Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.",
   schema: { type: "string", enum: ["paise"] },
 };
 const pathId = (name) => ({
@@ -270,6 +270,7 @@ export const openApiDocument = {
     "Suggested Transactions",
     "Occasions",
     "Reimbursements",
+    "Transfers",
     "Analytics",
     "Labs",
   ].map((name) => ({ name })),
@@ -380,7 +381,7 @@ export const openApiDocument = {
         tags: ["Balances"],
         summary: "Delete an unused personal balance",
         description:
-          "Any active or soft-deleted transaction or other dependent row blocks deletion with 409.",
+          "Any active or soft-deleted transaction or other dependent row blocks deletion with 409; incoming/outgoing transfer history (including reversed movements) returns BALANCE_HAS_TRANSFERS.",
         parameters: [pathId("balanceId")],
         responses: { 204: deletedSetting },
       }),
@@ -429,7 +430,7 @@ export const openApiDocument = {
         tags: ["Categories"],
         summary: "Delete an unused category",
         description:
-          "Any active or soft-deleted transaction or other dependent row blocks deletion with 409.",
+          "Any active or soft-deleted transaction or other dependent row blocks deletion with 409; incoming/outgoing transfer history (including reversed movements) returns BALANCE_HAS_TRANSFERS.",
         parameters: [pathId("categoryId")],
         responses: { 204: deletedSetting },
       }),
@@ -630,6 +631,46 @@ export const openApiDocument = {
         responses: { 200: moneyResponse("Deleted", envelope({})) },
       }),
     },
+    "/api/transfers": {
+      get: moneyOperation({
+        tags: ["Transfers"],
+        summary: "List owned immutable transfers and reversals",
+        description: "Newest-first cursor pagination, 20 entries per page. Optional balanceId filters either incoming or outgoing movements. Labels reflect current account names; reversal links are included without persisting a status. Transfers are excluded from ordinary income/expense analytics.",
+        parameters: [
+          { in: "query", name: "balanceId", schema: uuid },
+          { in: "query", name: "cursor", schema: { type: "string", maxLength: 512 }, description: "Pass nextCursor unchanged with the same filter." },
+        ],
+        responses: { 200: moneyResponse("Transfer history", envelope({
+          transfers: { type: "array", items: ref("Transfer") },
+          hasMore: { type: "boolean" },
+          nextCursor: { type: "string", nullable: true },
+        })) },
+      }),
+      post: moneyOperation({
+        tags: ["Transfers"],
+        summary: "Transfer funds between two distinct owned personal balances",
+        description: "Claim a user-scoped transfer idempotency key, lock both balances in ascending UUID order, check funds, debit/credit and record transfer in one database transaction. Replay returns the existing transfer even if the debit balance is now depleted. Different payload or reuse across reversal returns 409 IDEMPOTENCY_PAYLOAD_MISMATCH. Insufficient funds: 409 INSUFFICIENT_BALANCE. Foreign or missing balances: 404.",
+        parameters: [idempotencyHeader],
+        requestBody: { ...object({ sourceBalanceId: uuid, destinationBalanceId: uuid, amount }), additionalProperties: false },
+        responses: {
+          201: moneyResponse("Created", envelope({ transfer: ref("Transfer") })),
+          200: moneyResponse("Idempotent replay", envelope({ transfer: ref("Transfer") }), replayHeaders),
+        },
+      }),
+    },
+    "/api/transfers/{transferId}/reverse": {
+      post: moneyOperation({
+        tags: ["Transfers"],
+        summary: "Record a single full reversal of an owned original transfer",
+        description: "Server derives opposite balance IDs and exact amount from the original; the original remains unchanged. A different request key on an already reversed original returns 409 TRANSFER_ALREADY_REVERSED; a reversal itself returns 409 TRANSFER_IS_REVERSAL. Insufficient funds returns 409 INSUFFICIENT_BALANCE. Same key replay is safe, changed key payload is 409 IDEMPOTENCY_PAYLOAD_MISMATCH. No edit/delete/partial reversal.",
+        parameters: [pathId("transferId"), idempotencyHeader],
+        requestBody: { ...object({}), additionalProperties: false },
+        responses: {
+          201: moneyResponse("Reversal created", envelope({ transfer: ref("Transfer") })),
+          200: moneyResponse("Idempotent replay", envelope({ transfer: ref("Transfer") }), replayHeaders),
+        },
+      }),
+    },
     "/api/analytics": {
       get: moneyOperation({
         tags: ["Analytics"],
@@ -740,6 +781,13 @@ export const openApiDocument = {
         key: text,
         label: text,
         isInitialAmount: { type: "boolean" },
+      }),
+      Transfer: object({
+        _id: uuid, sourceBalanceId: uuid, destinationBalanceId: uuid,
+        sourceBalance: text, destinationBalance: text, amount: moneyNum,
+        createdAt: date, updatedAt: date,
+        reversalOfTransferId: { ...uuid, nullable: true },
+        reversedByTransferId: { ...uuid, nullable: true },
       }),
       Reimbursement: object({
         _id: uuid, transactionId: uuid, balanceId: uuid, amount: moneyNum, source: text,

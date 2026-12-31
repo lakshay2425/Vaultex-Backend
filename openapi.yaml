@@ -15,6 +15,7 @@ tags:
 - name: Suggested Transactions
 - name: Occasions
 - name: Reimbursements
+- name: Transfers
 - name: Analytics
 - name: Labs
 paths:
@@ -216,7 +217,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -301,7 +302,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -408,7 +409,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -513,7 +514,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -587,7 +588,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -672,7 +673,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -812,7 +813,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -918,7 +919,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -991,7 +992,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -1073,7 +1074,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -1243,7 +1244,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -1365,7 +1366,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -1435,7 +1436,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -1592,7 +1593,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -1697,7 +1698,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -1842,7 +1843,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -1959,7 +1960,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -2068,7 +2069,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -2138,7 +2139,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -2258,7 +2259,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -2369,7 +2370,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -2446,7 +2447,7 @@ paths:
       - name: X-Vaultex-Money-Unit
         in: header
         required: true
-        description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+        description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -2617,7 +2618,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -2811,7 +2812,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -2916,7 +2917,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -3104,7 +3105,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -3241,7 +3242,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -3351,7 +3352,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -3475,7 +3476,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -3546,6 +3547,373 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/transfers:
+    get:
+      summary: List owned immutable transfers and reversals
+      tags:
+      - Transfers
+      security:
+      - cookieAuth: []
+      parameters:
+      - name: X-Vaultex-Money-Unit
+        in: header
+        required: true
+        description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+        schema:
+          type: string
+          enum:
+          - paise
+      - in: query
+        name: balanceId
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+      - in: query
+        name: cursor
+        schema:
+          type: string
+          maxLength: 512
+        description: Pass nextCursor unchanged with the same filter.
+      description: Newest-first cursor pagination, 20 entries per page. Optional balanceId filters either incoming or outgoing movements. Labels reflect current account names; reversal links are included without persisting a status. Transfers are excluded from ordinary income/expense analytics.
+      responses:
+        '200':
+          description: Transfer history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  transfers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Transfer'
+                  hasMore:
+                    type: boolean
+                  nextCursor:
+                    type: string
+                    nullable: true
+                required:
+                - success
+                - message
+                - transfers
+                - hasMore
+                - nextCursor
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Transfer funds between two distinct owned personal balances
+      tags:
+      - Transfers
+      security:
+      - cookieAuth: []
+      parameters:
+      - name: X-Vaultex-Money-Unit
+        in: header
+        required: true
+        description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+        schema:
+          type: string
+          enum:
+          - paise
+      - name: X-Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: Reuse the same key and validated payload for retries.
+      description: 'Claim a user-scoped transfer idempotency key, lock both balances in ascending UUID order, check funds, debit/credit and record transfer in one database transaction. Replay returns the existing transfer even if the debit balance is now depleted. Different payload or reuse across reversal returns 409 IDEMPOTENCY_PAYLOAD_MISMATCH. Insufficient funds: 409 INSUFFICIENT_BALANCE. Foreign or missing balances: 404.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sourceBalanceId:
+                  type: string
+                  format: uuid
+                  pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+                destinationBalanceId:
+                  type: string
+                  format: uuid
+                  pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+                amount:
+                  type: integer
+                  format: int64
+                  description: Integer paise, safe JSON number
+                  minimum: 1
+                  maximum: 100000000000
+                  example: 1234
+              required:
+              - sourceBalanceId
+              - destinationBalanceId
+              - amount
+              additionalProperties: false
+      responses:
+        '200':
+          description: Idempotent replay
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  transfer:
+                    $ref: '#/components/schemas/Transfer'
+                required:
+                - success
+                - message
+                - transfer
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                - paise
+            Idempotency-Replay:
+              schema:
+                type: string
+                enum:
+                - 'true'
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  transfer:
+                    $ref: '#/components/schemas/Transfer'
+                required:
+                - success
+                - message
+                - transfer
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/transfers/{transferId}/reverse:
+    post:
+      summary: Record a single full reversal of an owned original transfer
+      tags:
+      - Transfers
+      security:
+      - cookieAuth: []
+      parameters:
+      - name: X-Vaultex-Money-Unit
+        in: header
+        required: true
+        description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+        schema:
+          type: string
+          enum:
+          - paise
+      - name: transferId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        description: RFC UUIDv7 identifier
+      - name: X-Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: Reuse the same key and validated payload for retries.
+      description: Server derives opposite balance IDs and exact amount from the original; the original remains unchanged. A different request key on an already reversed original returns 409 TRANSFER_ALREADY_REVERSED; a reversal itself returns 409 TRANSFER_IS_REVERSAL. Insufficient funds returns 409 INSUFFICIENT_BALANCE. Same key replay is safe, changed key payload is 409 IDEMPOTENCY_PAYLOAD_MISMATCH. No edit/delete/partial reversal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {}
+              required: []
+              additionalProperties: false
+      responses:
+        '200':
+          description: Idempotent replay
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  transfer:
+                    $ref: '#/components/schemas/Transfer'
+                required:
+                - success
+                - message
+                - transfer
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                - paise
+            Idempotency-Replay:
+              schema:
+                type: string
+                enum:
+                - 'true'
+        '201':
+          description: Reversal created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  transfer:
+                    $ref: '#/components/schemas/Transfer'
+                required:
+                - success
+                - message
+                - transfer
+          headers:
+            X-Vaultex-Money-Unit:
+              schema:
+                type: string
+                enum:
+                - paise
+        '400':
+          description: Invalid request, missing login cookie, insufficient balance or invalid state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid, expired or unauthorized authentication token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not owned by the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Money unit mismatch, idempotency conflict, lab lock unavailable, duplicate, plan limit or dependent records prevent deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Authenticated user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unexpected server/database failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/analytics:
     get:
       summary: Own active personal transaction analytics
@@ -3557,7 +3925,7 @@ paths:
         - name: X-Vaultex-Money-Unit
           in: header
           required: true
-          description: Required on each balances, categories, personal transaction, suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          description: Required on each balances, categories, personal transaction, suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
           schema:
             type: string
             enum:
@@ -3674,7 +4042,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -3788,7 +4156,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -4009,7 +4377,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -4102,7 +4470,7 @@ paths:
         in: header
         required: true
         description: Required on each balances, categories, personal transaction,
-          suggested transaction, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
+          suggested transaction, transfer, analytics and lab endpoint. Missing or mismatched returns 409 MONEY_UNIT_UPDATE_REQUIRED.
         schema:
           type: string
           enum:
@@ -4280,6 +4648,56 @@ components:
       - key
       - label
       - isInitialAmount
+    Transfer:
+      type: object
+      properties:
+        _id:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        sourceBalanceId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        destinationBalanceId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+        sourceBalance:
+          type: string
+        destinationBalance:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          description: Integer paise, safe JSON number
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        reversalOfTransferId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          nullable: true
+        reversedByTransferId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$
+          nullable: true
+      required:
+      - _id
+      - sourceBalanceId
+      - destinationBalanceId
+      - sourceBalance
+      - destinationBalance
+      - amount
+      - createdAt
+      - updatedAt
+      - reversalOfTransferId
+      - reversedByTransferId
     Reimbursement:
       type: object
       properties:

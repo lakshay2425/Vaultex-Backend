@@ -239,3 +239,12 @@ Auth cryptographic verification, browser login and deployment still need staging
 - Ownership of selected balance/categories, ANY category filter, case-insensitive literal partial description/category display label, type filters and no personal lab/deleted/foreign leaks.
 - Empty and final page metadata, unpaginated legacy type/category response without silent truncation, no-store header, additive partial index migration.
 - Same test runs against native PostgreSQL when `VAULTEX_TEST_POSTGRES_URL` points to the disposable CI server; otherwise PGlite.
+
+## Immutable balance transfers and reversal
+
+- Real Express app, authenticated synthetic JWT identities, paise marker, strict semantic payload and idempotency header validation; distinct owned personal accounts only. Missing/foreign UUIDv7, same ID, invalid money, lab and overspend rejection leave no effects or key.
+- Exact paise debit/credit and unchanged overall wealth, ordinary transaction counts, income and expense analytics. Owner-only history pagination through tied timestamps using createdAt + ID, optional either-direction balance filter and scoped cursor.
+- Same key/semantic payload returns original ID after funds have changed; disjoint pairs and create/reversal key mismatch return 409. Failure after debit/credit rolls back the whole transaction including the key.
+- Full server-derived reversal, original unchanged, one reversal even with different keys, replay safe, rejection of foreign/missing/reversal targets, client-provided override fields and insufficient receiving-account funds.
+- Native PostgreSQL: opposing directions, overdraw races, same-key disjoint pairs, simultaneous reversals, and balance deletion versus transfer in both lock orders. Restrictive composite FKs and reference guard prevent deleted accounts leaving dangling ledger rows.
+- Migration 0006 appends only the transfer table, constraints and history indexes. Existing ledger rows and schema migrations remain unchanged.
