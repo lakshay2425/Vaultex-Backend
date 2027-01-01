@@ -1,0 +1,377 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
+import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
+import pg from "pg";
+import { v7 } from "uuid";
+import { and, eq } from "drizzle-orm";
+import { createTransactionHandler } from "../src/controllers/transactions.js";
+import { checkBalanceOwnership } from "../src/middleware/ownershipMiddleware.js";
+import { createTransactionRepository } from "../src/repositories/transaction.js";
+import { createBalanceRepository } from "../src/repositories/balance.js";
+import { createUserRepository } from "../src/repositories/user.js";
+import {
+  balances,
+  categories,
+  idempotencyKeys,
+  transactions,
+} from "../src/schema/postgres.js";
+import { dbOperation } from "../src/utilis/advanceFunctions.js";
+import { requirePaiseContract } from "../src/middleware/moneyUnit.js";
+
+const fixture = async (database) => {
+  const userRepo = createUserRepository({
+    database,
+    runDbOperation: dbOperation,
+  });
+  const balanceRepo = createBalanceRepository({
+    database,
+    runDbOperation: dbOperation,
+  });
+  const repo = createTransactionRepository({
+    database,
+    runDbOperation: dbOperation,
+  });
+  await userRepo.create({ _id: "owner", name: "Owner" });
+  await userRepo.create({ _id: "other", name: "Other" });
+  const { balance: online } = await balanceRepo.createForUser({ userId: "owner", label: "Online" });
+  const { balance: other } = await balanceRepo.createForUser({ userId: "other", label: "Online" });
+  const { balance: cash } = await balanceRepo.createForUser({
+    userId: "owner",
+    label: "Cash",
+  });
+  const input = {
+    userId: "owner",
+    balanceId: online.id,
+    amount: 1000,
+    type: "income",
+    date: new Date("2020-01-01"),
+    category: "Salary",
+    idempotencyKey: "seed",
+  };
+  const read = async (id) => {
+    const [row] = await database
+      .select()
+      .from(balances)
+      .where(eq(balances.id, id));
+    return row.balance;
+  };
+  return { repo, balanceRepo, online, cash, other, input, read };
+};
+
+test("personal transaction API checks balance ownership and returns selected balance; writes are isolated", async () => {
+  const engine = new PGlite();
+  const database = drizzle(engine);
+  let server;
+  try {
+    await migrate(database, { migrationsFolder: "./drizzle" });
+    const { repo, balanceRepo, online, cash, other, input, read } =
+      await fixture(database);
+    const app = express();
+    app.use(express.json());
+    app.post(
+      "/api/transactions",
+      requirePaiseContract,
+      (req, _res, next) => {
+        // Authentication is stubbed here; ownership and handler are production code.
+        req.user = { userId: "owner" };
+        next();
+      },
+      checkBalanceOwnership({ repository: balanceRepo }),
+      createTransactionHandler(repo),
+    );
+    app.use((error, _req, res, _next) =>
+      res.status(error.statusCode || 500).json({ message: error.message }),
+    );
+    server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    const post = (body, key = "seed") =>
+      fetch(`http://127.0.0.1:${server.address().port}/api/transactions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Vaultex-Money-Unit": "paise",
+          "X-Idempotency-Key": key,
+        },
+        body: JSON.stringify(body),
+      });
+    assert.equal((await post({ ...input, balanceId: undefined })).status, 400);
+    assert.equal(
+      (await post({ ...input, balanceId: "not-a-uuid" })).status,
+      400,
+    );
+    assert.equal((await post({ ...input, balanceId: v7() })).status, 404);
+    assert.equal((await post({ ...input, balanceId: other.id })).status, 404);
+    const response = await post({
+      ...input,
+      balanceId: cash.id.toUpperCase(),
+      userId: "other",
+    });
+    assert.equal(response.status, 201);
+    const created = await response.json();
+    assert.equal(created.transactionData.balance, "Cash");
+    assert.equal(created.transactionData.balanceId, cash.id);
+    assert.equal(created.transactionData.userId, "owner");
+    assert.equal(created.balancePaise, 1000);
+    assert.equal(await read(online.id), 0n);
+    assert.equal(await read(cash.id), 1000n);
+    const replay = await post({ ...input, balanceId: cash.id });
+    assert.equal(replay.status, 200);
+    assert.equal(replay.headers.get("Idempotency-Replay"), "true");
+    assert.equal((await replay.json()).transactionID, created.transactionID);
+    assert.equal((await post(input)).status, 409);
+    assert.equal(
+      (await post({ ...input, balanceId: cash.id, description: "different" }))
+        .status,
+      409,
+    );
+    assert.equal(
+      (
+        await repo.create({
+          ...input,
+          balanceId: other.id,
+          idempotencyKey: "foreign",
+        })
+      ).errorType,
+      404,
+    );
+    // Failed requests must not reserve their idempotency key.
+    const expense = {
+      ...input,
+      balanceId: cash.id,
+      type: "expense",
+      amount: 2000,
+      idempotencyKey: "expense",
+    };
+    assert.equal((await repo.create(expense)).errorType, 400);
+    assert.equal(
+      (
+        await database
+          .select()
+          .from(idempotencyKeys)
+          .where(eq(idempotencyKeys.key, "expense"))
+      ).length,
+      0,
+    );
+    await repo.create({ ...input, balanceId: cash.id, idempotencyKey: "more" });
+    const spent = await repo.create(expense);
+    assert.equal(spent.balancePaise, 0);
+    assert.equal(
+      await repo.softDeleteForUser({
+        transactionId: spent.transaction._id,
+        userId: "other",
+        deletedAt: new Date(),
+      }),
+      false,
+    );
+    assert.equal(
+      await repo.softDeleteForUser({
+        transactionId: spent.transaction._id,
+        userId: "owner",
+        deletedAt: new Date(),
+      }),
+      true,
+    );
+    assert.equal(
+      await repo.softDeleteForUser({
+        transactionId: spent.transaction._id,
+        userId: "owner",
+        deletedAt: new Date(),
+      }),
+      false,
+    );
+    assert.equal(await read(cash.id), 2000n);
+    await repo.updateForUser({
+      transactionId: created.transactionID,
+      userId: "owner",
+      updateData: { amount: 1500 },
+    });
+    assert.equal(await read(cash.id), 2500n);
+    assert.equal(await read(online.id), 0n);
+    assert.equal(await read(other.id), 0n);
+  } finally {
+    if (server) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+    await engine.close();
+  }
+});
+
+const postgresUrl = process.env.VAULTEX_TEST_POSTGRES_URL;
+test(
+  "real PostgreSQL: independent balance locks, shared key/category races, concurrent edit/delete",
+  { skip: !postgresUrl, timeout: 30000 },
+  async () => {
+    // Explicit opt-in with a disposable local PostgreSQL server. Use a new database.
+    const dbName = "vaultex_test_" + v7().replaceAll("-", "");
+    const admin = new pg.Pool({ connectionString: postgresUrl });
+    let pool;
+    let lock;
+    try {
+      await admin.query(`CREATE DATABASE "${dbName}"`);
+      const testUrl = new URL(postgresUrl);
+      testUrl.pathname = "/" + dbName;
+      pool = new pg.Pool({
+        connectionString: testUrl.href,
+        options: "-c statement_timeout=10000",
+        application_name: dbName,
+        max: 8,
+      });
+      const database = drizzlePg(pool);
+      await migratePg(database, {
+        migrationsFolder: "./drizzle",
+      });
+      const { repo, online, cash, input, read } = await fixture(database);
+      await repo.create(input);
+      lock = await pool.connect();
+      await lock.query("BEGIN");
+      await lock.query(
+        "SELECT id FROM balances WHERE id = $1 AND user_id = $2 FOR UPDATE",
+        [online.id, "owner"],
+      );
+      let settled = false;
+      const same = repo
+        .create({ ...input, idempotencyKey: "same-lock" })
+        .then((result) => {
+          settled = true;
+          return result;
+        });
+      let waiting = false;
+      for (let i = 0; i < 100; i++) {
+        const { rows } = await admin.query(
+          "SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'",
+          [dbName],
+        );
+        if (rows.length) {
+          waiting = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(
+        waiting,
+        true,
+        "same-balance request should be blocked on a PostgreSQL lock",
+      );
+      const different = await repo.create({
+        ...input,
+        balanceId: cash.id,
+        idempotencyKey: "different-lock",
+      });
+      assert.equal(different.balancePaise, 1000);
+      assert.equal(settled, false);
+      await lock.query("COMMIT");
+      lock.release();
+      lock = null;
+      assert.equal((await same).balancePaise, 2000);
+
+      const sameKey = await Promise.all([
+        repo.create({ ...input, idempotencyKey: "shared-key" }),
+        repo.create({
+          ...input,
+          balanceId: cash.id,
+          idempotencyKey: "shared-key",
+        }),
+      ]);
+      assert.equal(
+        sameKey.filter((result) => result.errorType === 409).length,
+        1,
+      );
+      assert.equal(
+        sameKey.filter((result) => result.transaction && !result.replay).length,
+        1,
+      );
+
+      const categoryRace = await Promise.all([
+        repo.create({
+          ...input,
+          category: "New category",
+          idempotencyKey: "new-cat-a",
+        }),
+        repo.create({
+          ...input,
+          balanceId: cash.id,
+          category: "New category",
+          idempotencyKey: "new-cat-b",
+        }),
+      ]);
+      assert.equal(
+        categoryRace[0].transaction.categoryId,
+        categoryRace[1].transaction.categoryId,
+      );
+      const categoryKeys = await database
+        .select()
+        .from(idempotencyKeys)
+        .where(
+          and(
+            eq(idempotencyKeys.userId, "owner"),
+            eq(idempotencyKeys.type, "category"),
+          ),
+        );
+      assert.equal(
+        categoryKeys.filter((k) => ["new-cat-a", "new-cat-b"].includes(k.key))
+          .length,
+        1,
+      );
+      assert.equal(
+        (
+          await database
+            .select()
+            .from(categories)
+            .where(eq(categories.key, "new category"))
+        ).length,
+        1,
+      );
+
+      const before = await read(online.id);
+      const transactionId = categoryRace[0].transaction._id;
+      await Promise.all([
+        repo.updateForUser({
+          transactionId,
+          userId: "owner",
+          updateData: { amount: 2000 },
+        }),
+        repo.softDeleteForUser({
+          transactionId,
+          userId: "owner",
+          deletedAt: new Date(),
+        }),
+      ]);
+      assert.equal(await read(online.id), before - 1000n);
+      const rows = await database
+        .select()
+        .from(transactions)
+        .where(eq(transactions.id, transactionId));
+      assert.ok(rows[0].deletedAt);
+      const attempts = await Promise.all(
+        ["expense-one", "expense-two"].map((idempotencyKey) =>
+          repo.create({
+            ...input,
+            amount: Number(before - 1000n),
+            type: "expense",
+            idempotencyKey,
+          }),
+        ),
+      );
+      assert.equal(attempts.filter((result) => result.transaction).length, 1);
+      assert.equal(
+        attempts.filter((result) => result.errorType === 400).length,
+        1,
+      );
+      assert.equal(await read(online.id), 0n);
+    } finally {
+      if (lock) {
+        await lock.query("ROLLBACK");
+        lock.release();
+      }
+      if (pool) await pool.end();
+      await admin.query(`DROP DATABASE IF EXISTS "${dbName}"`);
+      await admin.end();
+    }
+  },
+);

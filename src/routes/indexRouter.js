@@ -1,13 +1,50 @@
-import express from 'express';
+import express from "express";
 const router = express.Router();
-import userRouter from './user.js';
-import { optionalAuth } from '../middleware/authMiddleware.js';
-import analyticsRouter from './analytics.js';
-import transactionRouter from './transaction.js';
-import {userRateLimiter} from "../middleware/rateLimiter.js";
+import { requirePaiseContract } from "../middleware/moneyUnit.js";
+import userRouter from "./user.js";
+import { optionalAuth } from "../middleware/authMiddleware.js";
+import analyticsRouter from "./analytics.js";
+import transactionRouter from "./transaction.js";
+import balanceRouter from "./balance.js";
+import categoryRouter from "./category.js";
+import labRouter from "./lab.js";
+import { userRateLimiter } from "../middleware/rateLimiter.js";
 
 router.use("/users", userRouter);
-router.use("/analytics", optionalAuth, userRateLimiter, analyticsRouter);
-router.use("/transactions", optionalAuth, userRateLimiter,transactionRouter);
+router.use(
+  "/balances",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  balanceRouter,
+);
+router.use(
+  "/categories",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  categoryRouter,
+);
+router.use(
+  "/labs",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  labRouter,
+);
+router.use(
+  "/analytics",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  analyticsRouter,
+);
+router.use(
+  "/transactions",
+  requirePaiseContract,
+  optionalAuth,
+  userRateLimiter,
+  transactionRouter,
+);
 
 export default router;
