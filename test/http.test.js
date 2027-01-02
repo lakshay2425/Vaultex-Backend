@@ -13,6 +13,7 @@ import {
   balances,
   labTransactions,
   labBalances,
+  users,
 } from "../src/schema/postgres.js";
 import { migrateUsers } from "../scripts/migrate-mongo-to-postgres.js";
 
@@ -52,6 +53,7 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
               "migrated",
               "unregistered",
               "settings",
+              "admin",
             ].includes(token)
           )
             throw new jwt.JsonWebTokenError("invalid");
@@ -633,7 +635,7 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         );
         const over = await post("/api/balances", {
           user: "alice",
-          body: { label: "Extra" },
+          body: { label: "Extra", role: "admin", plan: "paid" },
         });
         assert.equal(over.status, 409);
         assert.equal(over.body.code, "PERSONAL_BALANCE_LIMIT_REACHED");
@@ -987,6 +989,69 @@ test("development HTTP API contract, access boundaries, persistence and rate lim
         );
       },
     );
+    await t.test("authenticated administrator bypasses only the personal balance cap", async () => {
+      const user = "admin";
+      const options = { user };
+      const profile = await post("/api/users/profile", {
+        user,
+        body: { name: "Administrator", role: "admin" },
+      });
+      assert.equal(profile.status, 201);
+      assert.equal(profile.body.user.role, "user");
+      await database.update(users).set({ role: "admin" }).where(eq(users.id, user));
+      const checked = await get("/api/users/check", options);
+      assert.equal(checked.body.user.role, "admin");
+      assert.equal(checked.body.user.plan, "free");
+
+      for (let i = 1; i <= 5; i++) {
+        const created = await post("/api/balances", {
+          user,
+          body: { label: "Admin balance " + i, initialAmount: i === 4 ? 1234 : 0 },
+        });
+        assert.equal(created.status, 201);
+        assert.equal(created.body.data.balance.userId, user);
+        assert.equal(created.body.data.balance.balance, i === 4 ? 1234 : 0);
+      }
+      const owned = await get("/api/balances", options);
+      assert.equal(owned.body.data.balances.length, 5);
+      assert.ok(owned.body.data.balances.every((row) => row.userId === user));
+      const ledger = await get("/api/transactions", options);
+      assert.equal(ledger.status, 200);
+      assert.equal(ledger.body.transactions.length, 1);
+      assert.equal(ledger.body.transactions[0].amount, 1234);
+
+      const duplicate = await post("/api/balances", {
+        user,
+        body: { label: "Admin balance 4" },
+      });
+      assert.equal(duplicate.status, 409);
+      assert.equal(duplicate.body.code, "BALANCE_ALREADY_EXISTS");
+      assert.equal(
+        (await post("/api/balances", {
+          user,
+          body: { label: "Invalid", initialAmount: -1 },
+        })).status,
+        400,
+      );
+      const foreignBalance = await getOnline("alice");
+      assert.equal(
+        (await patch("/api/balances/" + foreignBalance, {
+          user,
+          body: { label: "Forbidden" },
+        })).status,
+        404,
+      );
+
+      // Changing the persisted role removes the exemption even if the same
+      // authenticated session stays active.
+      await database.update(users).set({ role: "user" }).where(eq(users.id, user));
+      const over = await post("/api/balances", {
+        user,
+        body: { label: "No longer admin", role: "admin" },
+      });
+      assert.equal(over.status, 409);
+      assert.equal(over.body.code, "PERSONAL_BALANCE_LIMIT_REACHED");
+    });
     await t.test("safe database failure response", async () => {
       await database.execute(
         sql`alter table transactions rename to transactions_test_failure`,
