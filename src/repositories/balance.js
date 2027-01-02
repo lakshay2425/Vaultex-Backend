@@ -51,7 +51,7 @@ export const createBalanceRepository = ({ database, runDbOperation }) => ({
       () =>
         database.transaction(async (tx) => {
           const [user] = await tx
-            .select({ id: users.id, plan: users.plan })
+            .select({ id: users.id, plan: users.plan, role: users.role })
             .from(users)
             .where(eq(users.id, userId))
             .for("no key update");
@@ -61,7 +61,7 @@ export const createBalanceRepository = ({ database, runDbOperation }) => ({
               message: "User not found",
             };
 
-          if (!user.plan || user.plan === "free") {
+          if (user.role !== "admin" && (!user.plan || user.plan === "free")) {
             const [{ count }] = await tx
               .select({ count: sql`count(*)::int` })
               .from(balances)

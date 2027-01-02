@@ -16,6 +16,7 @@ For the live API contract, see [`API.md`](./API.md).
 4. [Cache entry shape and eviction](#4-cache-entry-shape-and-eviction)
 5. [Dependency injection for cache helpers](#5-dependency-injection-for-cache-helpers)
 6. [Bulk lab transaction cleanup](#6-bulk-lab-transaction-cleanup)
+7. [Administrator personal balance limit exemption](#7-administrator-personal-balance-limit-exemption)
 
 ---
 
@@ -254,3 +255,10 @@ Route **must** be registered before `DELETE /:transactionId` so `"lab"` is not p
 - [`API.md`](./API.md) — full endpoint contract
 - [`README.md`](./README.md) — setup, stack, and high-level architecture
 - [`FRONTEND_LABS.md`](./FRONTEND_LABS.md) — idempotency and concurrency demos
+
+
+## 7. Administrator personal balance limit exemption
+
+**Decision (2027-01-02; PostgreSQL, proposed in this PR):** Skip the three-personal-balance count check only when the role of the authenticated user's persisted profile is exactly `admin`. For regular users, existing free/missing-plan and paid-plan behavior is unchanged.
+
+Use the role read from the same locked user row as the plan, not a client-supplied role. Retain authentication, ownership scoping, the user-row lock, rate limiting, validation, unique labels and atomic opening-amount transactions. Lab balances remain separate. No migration is required.
